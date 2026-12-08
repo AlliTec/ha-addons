@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.12.3 - 2026-12-08
+
+### Fix
+- Home page crashed (TypeError: unhashable type: dict): current Starlette takes TemplateResponse(request, name, context)
+
 ## 1.12.2 - 2026-11-11
 
 ### Fix
