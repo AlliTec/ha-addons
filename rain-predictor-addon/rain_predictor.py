@@ -897,6 +897,18 @@ class RainPredictor:
         lat = math.degrees(math.atan(math.sinh(math.pi * (1.0 - 2.0 * tile_y / n))))
         return lat, lon
 
+    def _rain_only(self, tile):
+        """Grayscale tile with only real rain left in it.
+        Since 2026 RainViewer's free tiles come in Universal Blue only, whatever colour scheme is asked for: echo below rain
+        (drizzle, clear air) is drawn as wide translucent beige, which is brighter than most rain and so passed the threshold
+        and was tracked as a rain cell. Rain colours are opaque, so keep only opaque pixels.
+        shortcut: brightness is not intensity in this palette, so rain is floored just above the threshold and the intensity
+        order stays approximate; map the palette to dBZ if intensity ever matters."""
+        rgba = np.array(tile.convert('RGBA'))
+        lum = np.array(tile.convert('RGB').convert('L')).astype(np.int16)
+        rain = rgba[..., 3] == 255
+        return np.where(rain, np.clip(np.maximum(lum, self.threshold + 1), 0, 255), 0).astype(np.uint8)
+
     def _download_radar_tile(self, session, url):
         """Download one radar tile as a grayscale array, or None on failure"""
         for attempt in range(2):
@@ -914,7 +926,7 @@ class RainPredictor:
                 return None
 
             try:
-                return np.array(Image.open(io.BytesIO(response.content)).convert('L'))
+                return self._rain_only(Image.open(io.BytesIO(response.content)))
             except Exception as e:
                 logging.warning(f"Radar tile is not a valid image ({e}): {url}")
                 return None
