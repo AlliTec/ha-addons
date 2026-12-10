@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Versions are listed newest first.
 
+## Version 1.1.77 (2026-12-09)
+
+### Fix
+- Rain cells were tracked in drizzle and clear-air echo. Since January 2026 RainViewer's
+  free tiles come in Universal Blue only, whatever colour scheme is configured, and that
+  palette draws sub-rain echo as wide translucent beige that is brighter than most rain,
+  so it passed the rain threshold. Only opaque (rain) pixels count now.
+- The radar map no longer shows those beige patches: tiles are drawn through a canvas
+  that drops the translucent pixels.
+
 ## Version 1.1.76 (2026-11-02)
 
 ### Fix

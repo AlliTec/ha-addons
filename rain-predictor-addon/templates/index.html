@@ -860,8 +860,30 @@
             return `${radarHost}${framePath}/256/{z}/{x}/{y}/${colorScheme}/1_1.png`;
         }
 
+        // RainViewer's free tiles (Universal Blue only, 2026) paint sub-rain echo as wide translucent beige patches;
+        // rain itself is opaque, so draw each tile through a canvas and drop the translucent pixels.
+        const RainOnlyLayer = L.TileLayer.extend({
+            createTile: function(coords, done) {
+                const tile = document.createElement('canvas');
+                tile.width = tile.height = 256;
+                const img = new Image();
+                img.crossOrigin = 'anonymous';
+                img.onload = function() {
+                    const g = tile.getContext('2d');
+                    g.drawImage(img, 0, 0, 256, 256);
+                    const d = g.getImageData(0, 0, 256, 256);
+                    for (let i = 3; i < d.data.length; i += 4) if (d.data[i] < 255) d.data[i] = 0;
+                    g.putImageData(d, 0, 0);
+                    done(null, tile);
+                };
+                img.onerror = function(e) { done(e, tile); };
+                img.src = this.getTileUrl(coords);
+                return tile;
+            }
+        });
+
         function createRadarLayer(frame, colorScheme, opacity) {
-            return L.tileLayer(radarTileUrl(frame, colorScheme), {
+            return new RainOnlyLayer(radarTileUrl(frame, colorScheme), {
                 tileSize: 256,
                 opacity: opacity,
                 transparent: true,
