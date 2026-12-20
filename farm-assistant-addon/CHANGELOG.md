@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.14.0 - 2026-12-21
+
+### Feature
+- New read-only `GET /api/hal/forecast` for HAL: when each usage-based service falls due at the current rate of use, which animals are gaining or losing weight, chemicals out of date or nearly, and animal treatments not done. Same LAN guard as `/api/hal/summary`: GET with the bearer token only.
+
 ## 1.13.0 - 2026-12-21
 
 ### Feature

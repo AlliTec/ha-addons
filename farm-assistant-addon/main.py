@@ -115,6 +115,7 @@ async def startup_event():
         logging.error(f"incubation table not ready: {e}")
 
 import incubation
+import farm_forecast
 incubation_router = incubation.make_router(DATABASE_URL)
 app.include_router(incubation_router)
 
@@ -298,6 +299,69 @@ async def hal_summary(days: int = 14):
                 "animals_needing_attention": rows(sick), "living_animals_by_gender": rows(herd)}
     except Exception as e:
         logging.error(f"hal_summary failed: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        await conn.close()
+
+@app.get("/api/hal/forecast")
+async def hal_forecast(days: int = 14):
+    """Read-only predictions for HAL (2026-12-21): when each usage-based service falls due at the current rate of use, which animals are gaining or losing
+    weight, chemicals out of date or nearly, and animal treatments not done. Numbers come from farm_forecast.py; this only reads."""
+    days = max(1, min(days, 90))
+    conn = await asyncpg.connect(DATABASE_URL)
+    try:
+        async with conn.transaction(readonly=True):
+            sched = await conn.fetch("""
+                SELECT ms.id, ai.id AS asset_id, ai.name AS asset, ms.task_description AS task, ms.interval_type, ms.interval_value, ms.last_maintenance_usage
+                FROM maintenance_schedules ms JOIN asset_inventory ai ON ai.id = ms.asset_id
+                WHERE ms.interval_type IS NOT NULL AND ms.interval_value IS NOT NULL
+                  AND ms.status IS DISTINCT FROM 'completed' AND ms.completed_date IS NULL LIMIT 100""")
+            ids = list({r["asset_id"] for r in sched})
+            usage = await conn.fetch("""
+                SELECT asset_id, timestamp, usage_type, usage_value FROM asset_usage_log
+                WHERE asset_id = ANY($1::int[]) AND timestamp >= NOW() - INTERVAL '90 days' AND usage_value IS NOT NULL ORDER BY asset_id, timestamp""", ids)
+            latest = await conn.fetch("""
+                SELECT DISTINCT ON (asset_id) asset_id, timestamp, usage_type, usage_value FROM asset_usage_log
+                WHERE asset_id = ANY($1::int[]) AND usage_value IS NOT NULL ORDER BY asset_id, timestamp DESC""", ids)
+            weights = await conn.fetch("""
+                SELECT w.animal_id, lr.name, lr.tag_id, w.weight, w.weight_unit, w.measurement_date
+                FROM animal_weight_history w JOIN livestock_records lr ON lr.id = w.animal_id
+                WHERE lr.dod IS NULL AND w.measurement_date >= CURRENT_DATE - 180
+                ORDER BY w.animal_id, w.measurement_date, w.measurement_time""")
+            chem = await conn.fetch("""
+                SELECT id, name, chemical_type, expiry_date, quantity, unit, location, (expiry_date - CURRENT_DATE) AS days_left
+                FROM chemical_inventory WHERE expiry_date IS NOT NULL AND expiry_date <= CURRENT_DATE + 60 ORDER BY expiry_date LIMIT 30""")
+            events = await conn.fetch("""
+                SELECT h.id, lr.name, h.title, h.event_date, h.priority, h.status, (h.event_date - CURRENT_DATE) AS days_until
+                FROM animal_history h JOIN livestock_records lr ON lr.id = h.animal_id
+                WHERE h.status IN ('scheduled', 'in_progress') AND h.date_completed IS NULL AND lr.dod IS NULL
+                  AND h.event_date BETWEEN CURRENT_DATE - 60 AND CURRENT_DATE + $1::int ORDER BY h.event_date LIMIT 40""", days)
+        by_asset = {}
+        for r in usage:
+            by_asset.setdefault(r["asset_id"], []).append(r)
+        last = {r["asset_id"]: r for r in latest}
+        services = []
+        for r in sched:
+            cur = last.get(r["asset_id"])
+            if not cur:
+                continue
+            same = [(u["timestamp"], u["usage_value"]) for u in by_asset.get(r["asset_id"], []) if u["usage_type"] == cur["usage_type"]]
+            f = farm_forecast.service_forecast(cur["usage_value"], r["last_maintenance_usage"], r["interval_value"], farm_forecast.usage_rate(same))
+            services.append({"schedule_id": r["id"], "asset": r["asset"], "task": r["task"], "usage_type": cur["usage_type"], "interval": r["interval_value"],
+                             "now": float(cur["usage_value"]), "last_reading": cur["timestamp"].date().isoformat(), **f})
+        grouped = {}
+        for r in weights:
+            grouped.setdefault((r["animal_id"], r["name"], r["tag_id"]), []).append((r["measurement_date"], r["weight"], r["weight_unit"]))
+        trends = []
+        for (aid, name, tag), pts in grouped.items():
+            t = farm_forecast.weight_trend(pts)
+            if t:
+                trends.append({"animal_id": aid, "name": name, "tag_id": tag, "weighings": len(pts), **t})
+        rows = lambda rs: [dict(r) for r in rs]
+        return {"as_of": datetime.now().isoformat(timespec="minutes"), "window_days": days, "service_forecast": sorted(services, key=lambda x: (x["days_to_due"] is None, x["days_to_due"] or 0)),
+                "weight_trends": trends, "chemicals_expiring": rows(chem), "animal_events_open": rows(events)}
+    except Exception as e:
+        logging.error(f"hal_forecast failed: {e}")
         raise HTTPException(status_code=500, detail=str(e))
     finally:
         await conn.close()

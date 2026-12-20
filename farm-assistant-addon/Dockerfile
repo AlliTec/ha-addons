@@ -17,6 +17,7 @@ COPY main.py /app/
 COPY vin_decoder.py /app/
 COPY incubation.py /app/
 COPY incubation_logic.py /app/
+COPY farm_forecast.py /app/
 COPY config.yaml /app/
 COPY templates/ /app/templates/
 COPY static/ /app/static/
