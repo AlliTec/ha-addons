@@ -109,6 +109,14 @@ async def startup_event():
     if not await check_connection():
         logging.error("Database connection failed. The application will not work correctly.")
     await create_chemical_table()
+    try:
+        await incubation_router.ensure_table()
+    except Exception as e:      # the rest of the app must still start
+        logging.error(f"incubation table not ready: {e}")
+
+import incubation
+incubation_router = incubation.make_router(DATABASE_URL)
+app.include_router(incubation_router)
 
 # Use local paths for development, production paths for container
 static_dir = "static" if os.path.exists("static") else "/app/static"
@@ -277,7 +285,12 @@ async def hal_summary(days: int = 14):
                 SELECT gender, count(*) AS n FROM livestock_records WHERE dod IS NULL GROUP BY gender""")
         rows = lambda rs: [dict(r) for r in rs]
         m, c = rows(maint), rows(cal)
-        return {"as_of": datetime.now().isoformat(timespec="minutes"), "window_days": days,
+        try:
+            inc = await incubation.open_due(DATABASE_URL, days)      # 2026-12-21: egg incubator jobs due or coming up
+        except Exception as e:
+            logging.error(f"hal_summary incubation failed: {e}")
+            inc = {"incubation_due": [], "incubation_upcoming": []}
+        return {**inc, "as_of": datetime.now().isoformat(timespec="minutes"), "window_days": days,
                 "maintenance_overdue": [x for x in m if x["days_until_due"] < 0],
                 "maintenance_due_soon": [x for x in m if x["days_until_due"] >= 0],
                 "calendar_overdue": [x for x in c if x["days_until"] < 0],

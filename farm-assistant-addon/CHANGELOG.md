@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.13.0 - 2026-12-21
+
+### Feature
+- New **Tools** tab. First tool: **Incubator**. Start a batch (chicken, duck or guinea fowl, number of eggs, the time they went in); the app works out the expected hatch date and a dated job list: candling (day 7 and 14, plus day 25 for duck and day 24 for guinea fowl), lockdown (stop turning, raise humidity, open vents; day 18 chicken, day 25 duck and guinea fowl), hatch day, and a finish-up job to record how many hatched. Tick jobs off; overdue jobs are highlighted. A settings table and handling tips (from extension-service sources) sit under the batches.
+- `GET /api/hal/summary` now also carries `incubation_due` and `incubation_upcoming`, so HAL can remind about candling, lockdown and hatch day.
+- New table `incubation_batches` (created automatically on start).
+
 ## 1.12.3 - 2026-12-08
 
 ### Fix

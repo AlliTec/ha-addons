@@ -2128,3 +2128,23 @@ th {
 .btn-secondary:hover {
     background: #5a6268;
 }
+
+/* Tools > Incubator (2026-12-21) */
+.inc-tools { margin-bottom: 12px; }
+.inc-bar { margin-bottom: 12px; }
+.inc-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; background: var(--table-header-bg); border: 1px solid var(--table-border); padding: 14px; margin-bottom: 14px; }
+.inc-form label { display: flex; flex-direction: column; font-size: 13px; gap: 4px; }
+.inc-form input, .inc-form select { padding: 8px; border: 1px solid var(--input-border); background: var(--input-bg); color: var(--text-color); }
+.inc-card { border: 1px solid var(--table-border); background: var(--input-bg); padding: 14px; margin-bottom: 14px; }
+.inc-card.inc-due { border-left: 6px solid #B26A00; }
+.inc-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+.inc-bar-bg { height: 8px; background: var(--table-header-bg); margin: 10px 0; }
+.inc-bar-fg { height: 8px; background: var(--accent-color); }
+.inc-note { font-size: 13px; opacity: .85; margin: 4px 0; }
+.inc-jobs { list-style: none; padding: 0; margin: 10px 0 0; }
+.inc-jobs li { padding: 6px 0; border-top: 1px solid var(--table-border); }
+.inc-jobs .inc-done { opacity: .5; text-decoration: line-through; }
+.inc-jobs .inc-overdue strong { color: #B26A00; }
+.inc-table { border-collapse: collapse; margin: 8px 0; font-size: 13px; }
+.inc-table th, .inc-table td { border: 1px solid var(--table-border); padding: 4px 8px; text-align: left; }
+.inc-guide { margin-top: 16px; }
