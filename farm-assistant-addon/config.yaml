@@ -1,5 +1,5 @@
 name: Farm Assistant
-version: "1.14.0"
+version: "1.14.1"
 slug: farm_assistant
 description: "An addon to manage your farm's livestock data."
 arch:
@@ -11,6 +11,7 @@ arch:
 init: false
 panel_icon: mdi:barn
 panel_title: Farm Assistant
+panel_admin: false
 ingress: true
 ingress_port: 8000
 ingress_stream: true

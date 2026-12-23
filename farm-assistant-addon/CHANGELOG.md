@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.14.1 - 2026-12-24
+
+### Change
+- Farm Assistant now shows in the sidebar for every Home Assistant login, not only administrators (`panel_admin: false`).
+
 ## 1.14.0 - 2026-12-21
 
 ### Feature
