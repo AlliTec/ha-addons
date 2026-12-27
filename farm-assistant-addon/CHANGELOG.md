@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.16.0 - 2026-12-28
+
+### Feature
+- Incubator: **Compare batches**. Pick up to three batches (hatching or finished) and see their graph and all their numbers next to each other and next to the average of all finished batches.
+- Incubator: every batch, and the comparison, folds open and shut.
+
+### Change
+- Incubator: "Did not hatch" is now eggs set minus chicks hatched, so it includes the eggs that failed at candling.
+
 ## 1.15.0 - 2026-12-28
 
 ### Feature

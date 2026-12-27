@@ -2159,15 +2159,26 @@ th {
 .inc-jobs .inc-done { opacity: 1; text-decoration: none; }
 .inc-jobs .inc-done .inc-job { opacity: .5; text-decoration: line-through; }
 .inc-card summary { cursor: pointer; }
+.inc-card .inc-head { margin-top: 10px; }
 .inc-legend { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 13px; margin: 12px 0 4px; }
 .inc-legend i { display: inline-block; vertical-align: middle; margin-right: 6px; }
-.inc-k-bar { width: 12px; height: 12px; background: #257de0; }
-.inc-k-avg { width: 18px; height: 2px; background: #f47230; }
+.inc-k { width: 12px; height: 12px; margin-right: 6px; display: inline-block; vertical-align: middle; background: var(--series); }
+.inc-k-avg { width: 20px; border-top: 2px dashed var(--text-color); }
+.inc-s0 { --series: #257de0; }
+.inc-s1 { --series: #f47230; }
+.inc-s2 { --series: #00b894; }
+.inc-pick { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 8px 0; max-height: 180px; overflow-y: auto; }
+.inc-pick label { font-size: 13px; }
+.inc-scroll { overflow-x: auto; }
+.inc-side th, .inc-pick label, .inc-days label, .inc-failed { text-transform: none; letter-spacing: normal; }
+.inc-side th { white-space: normal; font-size: 12px; }
+.inc-side th, .inc-side td { padding: 4px 6px; }
 .inc-chart { display: block; max-width: 100%; }
 .inc-chart text { font-size: 11px; fill: var(--text-color); }
 .inc-c-grid { stroke: var(--table-border); stroke-width: 1; }
-.inc-c-bar { fill: #257de0; }
-.inc-c-avg { fill: none; stroke: #f47230; stroke-width: 2; }
-.inc-c-dot { fill: #f47230; stroke: var(--input-bg); stroke-width: 2; }
+.inc-c-bar { fill: var(--series); }
+.inc-c-line { fill: none; stroke: var(--series); stroke-width: 2; }
+.inc-c-line circle { fill: var(--series); stroke: var(--input-bg); }
+.inc-c-avg { fill: none; stroke: var(--text-color); stroke-width: 2; stroke-dasharray: 6 4; }
 .inc-c-hit { fill: transparent; }
 .inc-c-hit:hover { fill: rgba(93, 64, 55, .08); }

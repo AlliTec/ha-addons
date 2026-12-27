@@ -3,6 +3,8 @@
     const API = (p) => 'api/' + p;      // relative: works behind HA ingress
     const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
     let guide = null;
+    const folded = {};                  // {batch id or 'compare': open?} as the user left it, so saving a number does not fold or unfold anything
+    let picked = null;                  // the batches being compared, one per colour; null until the page first loads
 
     const TOOLS = { incubator: { label: 'Incubator', icon: 'fa-egg', render: renderIncubator } };
 
@@ -33,6 +35,7 @@
                 <div id="inc-preview" class="inc-note"></div>
             </form>
             ${open.length ? open.map((b) => card(b)).join('') : '<p class="inc-note">No batches in the incubator.</p>'}
+            <div id="inc-compare"></div>
             ${shut.length ? `<h4>Finished batches (${shut.length})</h4>` + shut.map((b, i) => finishedCard(b, average, width, i === 0)).join('') : ''}
             <details class="inc-guide"><summary>Settings and tips (from extension-service tables)</summary>
                 <table class="inc-table"><tr><th></th><th>Days</th><th>Temp (forced air)</th><th>Humidity</th><th>Lockdown humidity</th><th>Stop turning</th><th>Candle on days</th></tr>
@@ -40,6 +43,8 @@
                 <ul>${guide.tips.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>
                 <p class="inc-note">${Object.values(guide.species).map((s) => esc(s.label) + ': ' + esc(s.sources)).join('<br>')}<br>Follow your incubator's own manual first; it knows its own sensors.</p>
             </details>`;
+        renderCompare(box.querySelector('#inc-compare'), batches, average, width);
+        box.querySelectorAll('[data-fold]').forEach((el) => el.ontoggle = () => { folded[el.dataset.fold] = el.open; });
         const form = box.querySelector('#inc-form');
         box.querySelector('#inc-new').onclick = () => { form.style.display = 'grid'; preview(); };
         box.querySelector('#inc-cancel').onclick = () => { form.style.display = 'none'; };
@@ -80,59 +85,107 @@
     const dayText = (iso, opts) => new Date(iso + 'T12:00').toLocaleDateString(undefined, opts || { weekday: 'short', day: 'numeric', month: 'short' });
     const countBox = (url, value, max, label) => `<input class="inc-count" type="number" min="0" ${max ? `max="${max}"` : ''} step="1" inputmode="numeric" data-count="${url}" value="${value == null ? '' : value}" aria-label="${esc(label)}">`;
 
+    const fold = (key, open) => `data-fold="${key}" ${(key in folded ? folded[key] : open) ? 'open' : ''}`;
+
     function card(b) {
         const pct = Math.max(0, Math.min(100, Math.round(100 * b.day / b.of_days)));
         const candling = Object.fromEntries(b.candlings.map((c) => [c.key, c]));
         const finish = b.hatch_days.length ? `<button class="action-btn" data-finish="${b.id}" data-total="${b.hatched}" ${b.can_finish ? '' : 'disabled'}>Batch finished</button> ` : '';
-        return `<div class="inc-card ${b.due.length ? 'inc-due' : ''}">
-            <div class="inc-head"><strong>${typeLabel(b)}: ${b.eggs_set} eggs, day ${Math.max(0, b.day)} of ${b.of_days} (${esc(b.stage)})</strong>
-                <span>${finish}<button class="action-btn delete-btn" data-del="${b.id}">Delete</button></span></div>
+        return `<details class="inc-card ${b.due.length ? 'inc-due' : ''}" ${fold(b.id, true)}><summary><strong>${typeLabel(b)}: ${b.eggs_set} eggs, day ${Math.max(0, b.day)} of ${b.of_days} (${esc(b.stage)})</strong></summary>
+            <div class="inc-head"><span>${finish}<button class="action-btn delete-btn" data-del="${b.id}">Delete</button></span></div>
             <div class="inc-bar-bg"><div class="inc-bar-fg" style="width:${pct}%"></div></div>
             <div class="inc-note">Expected hatch: <strong>${dayText(b.hatch_date, { weekday: 'long', day: 'numeric', month: 'long' })}</strong>. Now: ${esc(b.temp)}, humidity ${esc(b.humidity_now)}, turning ${esc(b.turning)}.${b.incubator ? ' Incubator: ' + esc(b.incubator) + '.' : ''}</div>
             ${b.notes ? `<div class="inc-note">${esc(b.notes)}</div>` : ''}
             ${b.hatch_days.length ? `<div class="inc-hatch"><strong>Chicks hatched each day</strong>
                 <div class="inc-days">${b.hatch_days.map((d) => `<label>${dayText(d.date)}${d.day ? '' : ' (due)'} ${countBox(`${b.id}/hatch/${d.date}`, d.hatched, b.eggs_set, 'Chicks hatched ' + d.date)}</label>`).join('')}</div>
-                <div class="inc-note"><strong>${b.hatched} hatched</strong>, ${b.failed} failed at candling, ${b.not_hatched == null ? '?' : b.not_hatched} eggs left.
+                <div class="inc-note"><strong>${b.hatched} hatched</strong>, ${b.failed} failed at candling, ${b.eggs_left == null ? '?' : b.eggs_left} eggs left.
                 ${b.can_finish ? '' : `Batch finished can be pressed from ${dayText(b.finish_from)}.`} The batch finishes by itself after ${dayText(b.finish_by)}.</div></div>` : ''}
             <ul class="inc-jobs">${b.schedule.map((s) => `<li class="${s.done ? 'inc-done' : s.overdue ? 'inc-overdue' : ''}"><label>
                 ${s.key === 'finish' ? '' : `<input type="checkbox" data-tick="${b.id}|${s.key}" ${s.done ? 'checked' : ''}>`}
                 <span class="inc-job"><strong>${dayText(s.date)}</strong> day ${s.day}: ${esc(s.title)}</span></label>
                 ${candling[s.key] ? `<label class="inc-failed">Failed eggs removed ${countBox(`${b.id}/candling/${s.key}`, candling[s.key].failed, b.eggs_set, 'Failed eggs, day ' + s.day)}</label>` : ''}
-                ${s.done ? '' : `<div class="inc-note">${esc(s.detail)}</div>`}</li>`).join('')}</ul></div>`;
+                ${s.done ? '' : `<div class="inc-note">${esc(s.detail)}</div>`}</li>`).join('')}</ul></details>`;
     }
 
     // A finished batch: totals, candlings, chicks per day against the average of all finished batches.
     function finishedCard(b, average, width, open) {
         const n = (v) => v == null ? 'not recorded' : v;
         const avg = (d) => average.days.length ? average.days[d].toFixed(1) : '';
-        return `<details class="inc-card" ${open ? 'open' : ''}><summary><strong>${typeLabel(b)}: ${n(b.hatched)}${b.hatched == null ? '' : ' hatched'} of ${b.eggs_set} eggs${b.hatch_rate == null ? '' : ` (${b.hatch_rate}%)`}</strong>, set ${dayText(b.set_at.slice(0, 10), { day: 'numeric', month: 'short', year: 'numeric' })}</summary>
+        return `<details class="inc-card" ${fold(b.id, open)}><summary><strong>${typeLabel(b)}: ${n(b.hatched)}${b.hatched == null ? '' : ' hatched'} of ${b.eggs_set} eggs${b.hatch_rate == null ? '' : ` (${b.hatch_rate}%)`}</strong>, set ${dayText(b.set_at.slice(0, 10), { day: 'numeric', month: 'short', year: 'numeric' })}</summary>
             ${b.incubator ? `<div class="inc-note">Incubator: ${esc(b.incubator)}</div>` : ''}${b.notes ? `<div class="inc-note">${esc(b.notes)}</div>` : ''}
-            <table class="inc-table"><tr><th>Eggs in batch</th><td>${b.eggs_set}</td></tr>
+            <table class="inc-table inc-side"><tr><th>Eggs in batch</th><td>${b.eggs_set}</td></tr>
                 ${b.candlings.map((c) => `<tr><th>Failed at day ${c.day} candling</th><td>${n(c.failed)}</td></tr>`).join('')}
                 <tr><th>Failed at candling, total</th><td>${b.failed}</td></tr>
                 <tr><th>Chicks hatched, total</th><td>${n(b.hatched)}</td></tr>
-                <tr><th>Did not hatch</th><td>${n(b.not_hatched)}</td></tr></table>
+                <tr><th>Did not hatch (eggs set minus hatched)</th><td>${n(b.not_hatched)}</td></tr></table>
             ${b.daily_records ? chart(b, average, width) + `<details><summary>Numbers for each day</summary><table class="inc-table"><tr><th>Day</th><th>Hatched</th><th>Average</th></tr>
                 ${b.hatch_days.map((d) => `<tr><td>${dayText(d.date)}${d.day ? '' : ' (due)'}</td><td>${n(d.hatched)}</td><td>${avg(d.day)}</td></tr>`).join('')}</table></details>`
             : '<div class="inc-note">Finished before daily records were kept, so there is no graph.</div>'}</details>`;
     }
 
+    const DAYS = 15;                    // the due date and the 14 days after it
+    const perDay = (b) => b.hatch_days.map((d) => d.hatched || 0);
+    const avgKey = (average) => `<span><i class="inc-k-avg"></i>Average of ${average.batches} finished batch${average.batches === 1 ? '' : 'es'}</span>`;
+
     function chart(b, average, W) {
-        const H = 230, L = 30, T = 12, B = 40, days = average.days.length, slot = (W - L - 8) / days;
-        const mine = average.days.map((_, i) => (b.hatch_days[i] && b.hatch_days[i].hatched) || 0);
-        const step = Math.max(1, Math.ceil(Math.max(...mine, ...average.days) / 4)), top = step * Math.max(1, Math.ceil(Math.max(...mine, ...average.days) / step));
+        return `<div class="inc-legend"><span><i class="inc-k inc-s0"></i>This batch</span>${avgKey(average)}</div>` + plot([{ name: 'This batch', slot: 0, values: perDay(b) }], average, W, true);
+    }
+
+    // series: [{name, slot, values}] chicks per day after the due date; the average is the dashed line. bars: one batch as bars, else lines.
+    function plot(series, average, W, bars) {
+        const H = 230, L = 30, T = 12, B = 40, slot = (W - L - 8) / DAYS, days = [...Array(DAYS).keys()];
+        const peak = Math.max(1, ...average.days, ...series.flatMap((s) => s.values)), step = Math.ceil(peak / 4), top = step * Math.ceil(peak / step);
         const x = (i) => L + slot * (i + 0.5), y = (v) => T + (H - T - B) * (1 - v / top), bw = Math.min(24, slot * 0.6);
         const ticks = []; for (let v = 0; v <= top; v += step) ticks.push(v);
-        const bar = (v, i) => { const r = Math.min(4, y(0) - y(v)); return v ? `<path class="inc-c-bar" d="M${x(i) - bw / 2},${y(0)}V${y(v) + r}q0,${-r} ${r},${-r}h${bw - 2 * r}q${r},0 ${r},${r}V${y(0)}z"/>` : ''; };
-        return `<div class="inc-legend"><span><i class="inc-k-bar"></i>This batch</span><span><i class="inc-k-avg"></i>Average of ${average.batches} finished batch${average.batches === 1 ? '' : 'es'}</span></div>
-            <svg class="inc-chart" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Chicks hatched each day after the due date, this batch against the average">
+        const bar = (v, i) => { const r = Math.min(4, y(0) - y(v)); return v ? `<path d="M${x(i) - bw / 2},${y(0)}V${y(v) + r}q0,${-r} ${r},${-r}h${bw - 2 * r}q${r},0 ${r},${r}V${y(0)}z"/>` : ''; };
+        const line = (vals) => `<polyline points="${vals.map((v, i) => x(i) + ',' + y(v)).join(' ')}"/>`;
+        const tip = (i) => (i ? `Day ${i} after due` : 'Due day') + series.map((s) => `\n${s.name}: ${i < s.values.length ? s.values[i] : 'not reached yet'}`).join('') + (average.days.length ? `\nAverage: ${average.days[i].toFixed(1)}` : '');
+        return `<svg class="inc-chart" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Chicks hatched each day after the due date, against the average of finished batches">
             ${ticks.map((v) => `<line class="inc-c-grid" x1="${L}" x2="${W - 8}" y1="${y(v)}" y2="${y(v)}"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${v}</text>`).join('')}
-            ${mine.map(bar).join('')}
-            <polyline class="inc-c-avg" points="${average.days.map((v, i) => x(i) + ',' + y(v)).join(' ')}"/>
-            ${average.days.map((v, i) => `<circle class="inc-c-dot" cx="${x(i)}" cy="${y(v)}" r="4"/>`).join('')}
-            ${mine.map((_, i) => `<text x="${x(i)}" y="${H - B + 16}" text-anchor="middle">${i || 'Due'}</text>`).join('')}
+            ${bars ? series.map((s) => `<g class="inc-c-bar inc-s${s.slot}">${s.values.map(bar).join('')}</g>`).join('') : ''}
+            <g class="inc-c-avg">${line(average.days)}</g>
+            ${bars ? '' : series.map((s) => `<g class="inc-c-line inc-s${s.slot}">${line(s.values)}${s.values.map((v, i) => `<circle cx="${x(i)}" cy="${y(v)}" r="4"/>`).join('')}</g>`).join('')}
+            ${days.map((i) => `<text x="${x(i)}" y="${H - B + 16}" text-anchor="middle">${i || 'Due'}</text>`).join('')}
             <text x="${(L + W) / 2}" y="${H - 6}" text-anchor="middle">Days after the due date</text>
-            ${mine.map((v, i) => `<rect class="inc-c-hit" x="${x(i) - slot / 2}" y="${T}" width="${slot}" height="${H - T - B}"><title>${i ? 'Day ' + i + ' after due' : 'Due day'}: ${v} hatched, average ${average.days[i].toFixed(1)}</title></rect>`).join('')}</svg>`;
+            ${days.map((i) => `<rect class="inc-c-hit" x="${x(i) - slot / 2}" y="${T}" width="${slot}" height="${H - T - B}"><title>${esc(tip(i))}</title></rect>`).join('')}</svg>`;
+    }
+
+    // Any batch that is hatching or finished, up to three at a time, next to the average of all finished ones.
+    function renderCompare(el, batches, average, W) {
+        const can = batches.filter((b) => b.closed || b.hatch_days.length).sort((a, b) => b.set_at.localeCompare(a.set_at));
+        if (!can.length) return;
+        const byId = Object.fromEntries(can.map((b) => [b.id, b]));
+        picked = (picked || [can[0].id, can[1] && can[1].id, null]).map((id) => (byId[id] ? id : null));
+        const name = (b) => `${guide.species[b.egg_type] ? guide.species[b.egg_type].label : b.egg_type}, set ${dayText(b.set_at.slice(0, 10), { day: 'numeric', month: 'short', year: 'numeric' })}`;
+        const draw = () => {
+            const sel = picked.map((id, slot) => ({ b: byId[id], slot })).filter((s) => s.b), full = sel.length === picked.length;
+            const n = (v) => (v == null ? '-' : v), pct = (v) => (v == null ? '-' : Math.round(v) + '%');
+            const row = (label, of, avg) => `<tr><th>${label}</th>${sel.map((s) => `<td>${of(s.b)}</td>`).join('')}<td>${avg}</td></tr>`;
+            const candleDays = [...new Set([...sel.flatMap((s) => s.b.candlings.map((c) => c.day)), ...Object.keys(average.candlings).map(Number)])].sort((a, b) => a - b);
+            const failedOn = (b, d) => { const c = b.candlings.find((k) => k.day === d); return n(c && c.failed); };
+            const shown = [...Array(DAYS).keys()].filter((i) => average.days[i] || sel.some((s) => s.b.hatch_days[i] && s.b.hatch_days[i].hatched != null));
+            const lines = sel.filter((s) => s.b.daily_records);
+            el.innerHTML = `<details class="inc-card" ${fold('compare', true)}><summary><strong>Compare batches</strong></summary><div class="inc-note">Pick up to three.</div>
+                <div class="inc-pick">${can.map((b) => { const i = picked.indexOf(b.id); return `<label><input type="checkbox" data-pick="${b.id}" ${i >= 0 ? 'checked' : full ? 'disabled' : ''}>${i >= 0 ? `<i class="inc-k inc-s${i}"></i>` : ''}${esc(name(b))}${b.closed ? '' : ' (still hatching)'}</label>`; }).join('')}</div>
+                <div class="inc-legend">${lines.map((s) => `<span><i class="inc-k inc-s${s.slot}"></i>${esc(name(s.b))}</span>`).join('')}${average.batches ? avgKey(average) : '<span>No finished batch to average yet</span>'}</div>
+                ${plot(lines.map((s) => ({ name: name(s.b), slot: s.slot, values: perDay(s.b) })), average, W)}
+                ${sel.some((s) => !s.b.daily_records) ? '<div class="inc-note">A batch finished before daily records were kept has no line.</div>' : ''}
+                <div class="inc-scroll"><table class="inc-table inc-side"><tr><th></th>${sel.map((s) => `<th><i class="inc-k inc-s${s.slot}"></i>${esc(name(s.b))}</th>`).join('')}<th>Average</th></tr>
+                    ${row('Eggs in batch', (b) => b.eggs_set, n(average.eggs_set))}
+                    ${candleDays.map((d) => row(`Failed, day ${d} candling`, (b) => failedOn(b, d), n(average.candlings[d]))).join('')}
+                    ${row('Failed, total', (b) => b.failed, n(average.failed))}
+                    ${shown.map((i) => row(i ? `Hatched, day ${i} after due` : 'Hatched, due day', (b) => n(b.hatch_days[i] && b.hatch_days[i].hatched), average.days.length ? average.days[i].toFixed(1) : '-')).join('')}
+                    ${row('Hatched, total', (b) => n(b.hatched), n(average.hatched))}
+                    ${row('Did not hatch', (b) => (b.closed ? n(b.not_hatched) : '-'), n(average.not_hatched))}
+                    ${row('Hatch rate', (b) => pct(b.hatch_rate), pct(average.hatch_rate))}</table></div></details>`;
+            el.firstChild.ontoggle = () => { folded.compare = el.firstChild.open; };
+            el.querySelectorAll('[data-pick]').forEach((c) => c.onchange = () => {
+                const id = +c.dataset.pick;
+                picked[picked.indexOf(c.checked ? null : id)] = c.checked ? id : null;
+                draw();
+            });
+        };
+        draw();
     }
 
     function setup() {

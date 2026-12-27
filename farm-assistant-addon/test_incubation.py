@@ -115,7 +115,7 @@ put(d4, f"hatch/{day(-4)}", 5), put(d4, f"hatch/{day(-2)}", 3), put(d4, "candlin
 check("the finish job is not a tick box", c.put(f"/api/incubation/{d4['id']}/task/finish", json={"done": True}).status_code == 409)
 f = put(d4, "finish")
 f = f.json() if f.status_code == 200 else {}
-check("4 days after due: finished, totals kept", f.get("closed") and f["hatched"] == 8 and f["failed"] == 3 and f["not_hatched"] == 1 and [d["hatched"] for d in f["hatch_days"]] == [5, None, 3, None, None])
+check("4 days after due: finished, totals kept", f.get("closed") and f["hatched"] == 8 and f["failed"] == 3 and f["not_hatched"] == 4 and [d["hatched"] for d in f["hatch_days"]] == [5, None, 3, None, None])
 check("a finished batch cannot be changed or finished again", put(d4, f"hatch/{day(-4)}", 1).status_code == 409 and put(d4, "finish").status_code == 409)
 check("a finished batch cannot be deleted", c.delete(f"/api/incubation/{d4['id']}").status_code == 409)
 
@@ -126,7 +126,7 @@ out = asyncio.run(incubation.open_due(DB, 14))
 check("HAL hears about open batches only", {j["batch_id"] for j in out["incubation_due"] + out["incubation_upcoming"]} == {d0["id"], d3["id"], d14["id"]})
 all_ = c.get("/api/incubation").json()
 check("history lists every batch", {x["id"] for x in all_["batches"]} == {d0["id"], d3["id"], d4["id"], d14["id"], d15["id"]})
-check("average is over the finished batches", all_["average"]["batches"] == 2 and all_["average"]["days"][:3] == [2.5, 0, 1.5])
+check("average is over the finished batches", all_["average"]["batches"] == 2 and all_["average"]["days"][:3] == [2.5, 0, 1.5] and all_["average"]["hatched"] == 4 and all_["average"]["candlings"]["7"] == 1)
 print("ALL PASS" if ok else "SOME FAILED")
 if __name__ == "__main__":
     sys.exit(0 if ok else 1)

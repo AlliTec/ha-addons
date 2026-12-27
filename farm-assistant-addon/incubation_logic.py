@@ -96,18 +96,23 @@ def results(batch, today=None):
     eggs, failed = batch["eggs_set"], sum(discards.values())
     return {"hatch_days": [] if old else days, "hatched": total, "daily_records": not old,
             "candlings": [{"key": j["key"], "day": j["day"], "date": j["date"], "failed": discards.get(j["key"])} for j in build_schedule(batch["egg_type"], batch["set_at"]) if j["key"].startswith("candle")],
-            "failed": failed, "not_hatched": None if total is None or not eggs else eggs - failed - total, "hatch_rate": None if total is None or not eggs else round(100 * total / eggs),
+            "failed": failed, "not_hatched": None if total is None or not eggs else eggs - total, "eggs_left": None if total is None or not eggs else eggs - failed - total, "hatch_rate": None if total is None or not eggs else round(100 * total / eggs),
             "finish_from": (due + timedelta(days=FINISH_FROM)).isoformat(), "finish_by": end.isoformat(), "can_finish": not closed and today >= due + timedelta(days=FINISH_FROM)}
 
 
 def average(batches):
-    """Mean chicks per day after the due date over every finished batch with daily records: {"batches": n, "days": [15 numbers]}. A day without a record counts as 0."""
+    """Means over every finished batch with daily records: {"batches": n, "days": [15 numbers, chicks per day after the due date], "candlings": {day: failed eggs}, "eggs_set": ...}.
+    A day without a record counts as 0; a number nobody recorded is left out of its own mean."""
     done = [b for b in batches if b["closed"] and b["daily_records"]]
-    sums = [0] * (HATCH_DAYS + 1)
-    for b in done:
-        for d in b["hatch_days"]:
-            sums[d["day"]] += d["hatched"] or 0
-    return {"batches": len(done), "days": [round(s / len(done), 2) for s in sums] if done else []}
+
+    def mean(values, places=1):
+        v = [x for x in values if x is not None]
+        return round(sum(v) / len(v), places) if v else None
+    out = {"batches": len(done), "days": [], "candlings": {}, **{k: mean(b[k] for b in done) for k in ("eggs_set", "failed", "hatched", "not_hatched", "hatch_rate")}}
+    if done:
+        out["days"] = [mean(((b["hatch_days"][n]["hatched"] or 0) if n < len(b["hatch_days"]) else 0 for b in done), 2) for n in range(HATCH_DAYS + 1)]
+        out["candlings"] = {d: mean(c["failed"] for b in done for c in b["candlings"] if c["day"] == d) for d in sorted({c["day"] for b in done for c in b["candlings"]})}
+    return out
 
 
 def status(batch, today=None):
@@ -149,7 +154,7 @@ if __name__ == "__main__":
     assert status(dict(b, closed=True), today=date(2027, 1, 20))["due"] == [] and status(b, today=date(2026, 12, 20))["stage"] == "not started"
     r = {"egg_type": "chicken", "set_at": date(2026, 12, 21), "eggs_set": 12, "hatches": {"2027-01-11": 4, "2027-01-13": 3}, "discards": {"candle7": 2, "candle14": 1}}      # due 11 Jan
     x = results(r, today=date(2027, 1, 14))
-    assert [d["hatched"] for d in x["hatch_days"]] == [4, None, 3, None] and x["hatched"] == 7 and x["failed"] == 3 and x["not_hatched"] == 2 and x["hatch_rate"] == 58 and not x["can_finish"], x
+    assert [d["hatched"] for d in x["hatch_days"]] == [4, None, 3, None] and x["hatched"] == 7 and x["failed"] == 3 and x["not_hatched"] == 5 and x["eggs_left"] == 2 and x["hatch_rate"] == 58 and not x["can_finish"], x
     assert results(r, today=date(2027, 1, 15))["can_finish"] and results(r, today=date(2027, 1, 10))["hatch_days"] == []
     assert not is_closed(r, date(2027, 1, 25)) and is_closed(r, date(2027, 1, 26)) and len(results(r, today=date(2027, 3, 1))["hatch_days"]) == 15
     old = dict(r, closed=True, hatched=9, hatches={})
@@ -157,5 +162,6 @@ if __name__ == "__main__":
     two = [dict(b, closed=True, **results(b, today=date(2027, 3, 1))) for b in (r, dict(r, hatches={"2027-01-11": 1}), old)]
     a = average(two)
     assert a["batches"] == 2 and a["days"][:4] == [2.5, 0, 1.5, 0] and len(a["days"]) == 15, a
-    assert average([]) == {"batches": 0, "days": []}
+    assert (a["eggs_set"], a["failed"], a["hatched"], a["not_hatched"], a["hatch_rate"], a["candlings"]) == (12, 3, 4, 8, 33, {7: 2, 14: 1}), a
+    assert average([])["batches"] == 0 and average([])["days"] == [] and average([])["hatched"] is None
     print("ALL PASS")
