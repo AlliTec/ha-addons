@@ -28,7 +28,13 @@ ADD_COLUMNS = """
 ALTER TABLE incubation_batches
     ADD COLUMN IF NOT EXISTS hatches JSONB NOT NULL DEFAULT '{}'::jsonb,
     ADD COLUMN IF NOT EXISTS discards JSONB NOT NULL DEFAULT '{}'::jsonb,
-    ADD COLUMN IF NOT EXISTS finished_at TIMESTAMP"""
+    ADD COLUMN IF NOT EXISTS finished_at TIMESTAMP,
+    ADD COLUMN IF NOT EXISTS breed_no INTEGER"""
+# batches from before serial numbers (2026-12-28) are numbered per breed in the order the eggs went in
+NUMBER_OLD = """
+UPDATE incubation_batches b SET breed_no = s.n
+FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY egg_type ORDER BY set_at, id) AS n FROM incubation_batches) s
+WHERE s.id = b.id AND b.breed_no IS NULL"""
 
 
 class NewBatch(BaseModel):
@@ -60,7 +66,7 @@ def _batch(row, today=None):
     b["closed"] = logic.is_closed(b, today)
     st = logic.status(b, today=today)
     st["schedule"] = logic.with_daily_checks(st["schedule"], res["hatch_days"], b["done"], st["of_days"], today)
-    return {"id": b["id"], "egg_type": b["egg_type"], "eggs_set": b["eggs_set"], "set_at": b["set_at"].isoformat(timespec="minutes"),
+    return {"id": b["id"], "serial": logic.serial(b["egg_type"], b["breed_no"]), "egg_type": b["egg_type"], "eggs_set": b["eggs_set"], "set_at": b["set_at"].isoformat(timespec="minutes"),
             "incubator": b["incubator"], "notes": b["notes"], "closed": b["closed"], **st, **res}
 
 
@@ -94,6 +100,7 @@ def make_router(database_url):
         try:
             await c.execute(CREATE)
             await c.execute(ADD_COLUMNS)
+            await c.execute(NUMBER_OLD)
         finally:
             await c.close()
 
@@ -124,8 +131,11 @@ def make_router(database_url):
             raise HTTPException(status_code=422, detail="eggs_set cannot be negative")
         c = await conn()
         try:
-            row = await c.fetchrow("INSERT INTO incubation_batches (egg_type, eggs_set, set_at, incubator, notes, done) VALUES ($1,$2,$3,$4,$5,$6::jsonb) RETURNING *",
-                                   b.egg_type.strip().lower(), b.eggs_set, when, b.incubator, b.notes, json.dumps({"set": when.isoformat(timespec="minutes")}))
+            async with c.transaction():
+                await c.execute("LOCK TABLE incubation_batches IN SHARE ROW EXCLUSIVE MODE")          # two batches started at once must not get the same number
+                row = await c.fetchrow("INSERT INTO incubation_batches (egg_type, eggs_set, set_at, incubator, notes, done, breed_no) VALUES ($1,$2,$3,$4,$5,$6::jsonb, "
+                                       "(SELECT COALESCE(MAX(breed_no), 0) + 1 FROM incubation_batches WHERE egg_type=$1)) RETURNING *",
+                                       b.egg_type.strip().lower(), b.eggs_set, when, b.incubator, b.notes, json.dumps({"set": when.isoformat(timespec="minutes")}))
         finally:
             await c.close()
         return _batch(row)

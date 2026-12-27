@@ -22,17 +22,17 @@ COMMON_TIPS = [
 
 SPECIES = {
     "chicken": {
-        "label": "Chicken", "days": 21, "range": (21, 21), "temp_c": 37.5, "temp_f": 99.5,
+        "label": "Chicken", "code": "CH", "days": 21, "range": (21, 21), "temp_c": 37.5, "temp_f": 99.5,
         "humidity": "45-55% until day 18", "lockdown_humidity": "65-75%", "stop_turning": 18, "lockdown": 18, "candle": [7, 14],
         "sources": "Mississippi State / Oklahoma State / Utah State extension",
     },
     "duck": {
-        "label": "Duck", "days": 28, "range": (28, 28), "temp_c": 37.5, "temp_f": 99.5,
+        "label": "Duck", "code": "DU", "days": 28, "range": (28, 28), "temp_c": 37.5, "temp_f": 99.5,
         "humidity": "55-60% until day 25", "lockdown_humidity": "65-75%", "stop_turning": 25, "lockdown": 25, "candle": [7, 14, 25],
         "sources": "Mississippi State extension (period, turning); humidity from keeper guides. Muscovy ducks take 35 days: use Other.",
     },
     "guinea fowl": {
-        "label": "Guinea fowl", "days": 28, "range": (26, 28), "temp_c": 37.5, "temp_f": 99.5,
+        "label": "Guinea fowl", "code": "GF", "days": 28, "range": (26, 28), "temp_c": 37.5, "temp_f": 99.5,
         "humidity": "45-55% until day 24", "lockdown_humidity": "65-70%", "stop_turning": 25, "lockdown": 25, "candle": [7, 14, 24],
         "sources": "Mississippi State extension and MSD Vet Manual (period 27-28 days); humidity and lockdown timing from keeper guides, which vary: follow your incubator's manual first.",
     },
@@ -46,6 +46,11 @@ TASK_TEXT = {
     "hatch": "Hatch day expected. Do not open the incubator. Eggs may start to pip a day early. Record the chicks each day; count any early ones on this day.",
     "finish": "If no more eggs are hatching, press Batch finished and clean the incubator. Candle or open any eggs left to see why. The batch finishes by itself 14 days after the due date.",
 }
+
+
+def serial(egg_type, n):
+    """GF001: two letters for the breed, then the batch number within that breed."""
+    return f"{SPECIES[egg_type.strip().lower()]['code']}{n:03d}"
 
 
 def _as_date(x):
@@ -181,6 +186,7 @@ if __name__ == "__main__":
     assert s["day"] == 15 and s["stage"] == "incubating" and [j["key"] for j in s["due"]] == ["candle14"] and s["next"]["key"] == "lockdown", s
     assert status(b, today=date(2027, 1, 9))["stage"] == "lockdown" and status(b, today=date(2027, 1, 11))["stage"] == "hatching"
     assert status(dict(b, closed=True), today=date(2027, 1, 20))["due"] == [] and status(b, today=date(2026, 12, 20))["stage"] == "not started"
+    assert serial("guinea fowl", 1) == "GF001" and serial("Duck", 42) == "DU042" and len({s["code"] for s in SPECIES.values()}) == len(SPECIES)
     r = {"egg_type": "chicken", "set_at": date(2026, 12, 21), "eggs_set": 12, "hatches": {"2027-01-11": 4, "2027-01-13": 3}, "discards": {"candle7": 2, "candle14": 1}}      # due 11 Jan
     x = results(r, today=date(2027, 1, 14))
     assert [d["hatched"] for d in x["hatch_days"]] == [4, None, 3, None] and x["hatched"] == 7 and x["failed"] == 3 and x["not_hatched"] == 5 and x["eggs_left"] == 2 and x["hatch_rate"] == 58 and not x["can_finish"], x

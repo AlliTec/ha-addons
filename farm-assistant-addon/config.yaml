@@ -1,5 +1,5 @@
 name: Farm Assistant
-version: "1.18.0"
+version: "1.19.0"
 slug: farm_assistant
 description: "An addon to manage your farm's livestock data."
 arch:

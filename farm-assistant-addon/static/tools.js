@@ -110,7 +110,7 @@
         const candling = Object.fromEntries(b.candlings.map((c) => [c.key, c]));
         const hatched = Object.fromEntries(b.hatch_days.map((d) => [d.date, d]));
         const finish = b.hatch_days.length ? `<button class="action-btn" data-finish="${b.id}" data-total="${b.hatched}" ${b.can_finish ? '' : 'disabled'}>Batch finished</button> ` : '';
-        return `<details class="inc-card ${b.due.length ? 'inc-due' : ''}" ${fold(b.id, true)}><summary><strong>${typeLabel(b)}: ${b.eggs_set} eggs, day ${Math.max(0, b.day)} of ${b.of_days} (${esc(b.stage)})</strong></summary>
+        return `<details class="inc-card ${b.due.length ? 'inc-due' : ''}" ${fold(b.id, true)}><summary><strong>${esc(b.serial)} ${typeLabel(b)}: ${b.eggs_set} eggs, day ${Math.max(0, b.day)} of ${b.of_days} (${esc(b.stage)})</strong></summary>
             <div class="inc-head"><span>${finish}<button class="action-btn" data-edit="${b.id}">Edit</button> <button class="action-btn delete-btn" data-del="${b.id}">Delete</button></span></div>
             <form class="inc-form" data-edit-form="${b.id}" style="display:none">
                 <label>Number of eggs <input name="eggs" type="number" min="1" value="${b.eggs_set}" required></label>
@@ -135,7 +135,7 @@
     function finishedCard(b, average, width, open) {
         const n = (v) => v == null ? 'not recorded' : v;
         const avg = (d) => average.days.length ? average.days[d].toFixed(1) : '';
-        return `<details class="inc-card" ${fold(b.id, open)}><summary><strong>${typeLabel(b)}: ${n(b.hatched)}${b.hatched == null ? '' : ' hatched'} of ${b.eggs_set} eggs${b.hatch_rate == null ? '' : ` (${b.hatch_rate}%)`}</strong>, set ${dayText(b.set_at.slice(0, 10), { day: 'numeric', month: 'short', year: 'numeric' })}</summary>
+        return `<details class="inc-card" ${fold(b.id, open)}><summary><strong>${esc(b.serial)} ${typeLabel(b)}: ${n(b.hatched)}${b.hatched == null ? '' : ' hatched'} of ${b.eggs_set} eggs${b.hatch_rate == null ? '' : ` (${b.hatch_rate}%)`}</strong>, set ${dayText(b.set_at.slice(0, 10), { day: 'numeric', month: 'short', year: 'numeric' })}</summary>
             ${b.incubator ? `<div class="inc-note">Incubator: ${esc(b.incubator)}</div>` : ''}${b.notes ? `<div class="inc-note">${esc(b.notes)}</div>` : ''}
             <table class="inc-table inc-side"><tr><th>Eggs in batch</th><td>${b.eggs_set}</td></tr>
                 ${b.candlings.map((c) => `<tr><th>Failed at day ${c.day} candling</th><td>${n(c.failed)}</td></tr>`).join('')}
@@ -180,7 +180,7 @@
         if (!can.length) return;
         const byId = Object.fromEntries(can.map((b) => [b.id, b]));
         picked = (picked || [can[0].id, can[1] && can[1].id, null]).map((id) => (byId[id] ? id : null));
-        const name = (b) => `${guide.species[b.egg_type] ? guide.species[b.egg_type].label : b.egg_type}, set ${dayText(b.set_at.slice(0, 10), { day: 'numeric', month: 'short', year: 'numeric' })}`;
+        const name = (b) => `${b.serial} ${guide.species[b.egg_type] ? guide.species[b.egg_type].label : b.egg_type}, set ${dayText(b.set_at.slice(0, 10), { day: 'numeric', month: 'short', year: 'numeric' })}`;
         const draw = () => {
             const sel = picked.map((id, slot) => ({ b: byId[id], slot })).filter((s) => s.b), full = sel.length === picked.length;
             const n = (v) => (v == null ? '-' : v), pct = (v) => (v == null ? '-' : Math.round(v) + '%');
@@ -191,10 +191,10 @@
             const lines = sel.filter((s) => s.b.daily_records);
             el.innerHTML = `<details class="inc-card" ${fold('compare', true)}><summary><strong>Compare batches</strong></summary><div class="inc-note">Pick up to three.</div>
                 <div class="inc-pick">${can.map((b) => { const i = picked.indexOf(b.id); return `<label><input type="checkbox" data-pick="${b.id}" ${i >= 0 ? 'checked' : full ? 'disabled' : ''}>${i >= 0 ? `<i class="inc-k inc-s${i}"></i>` : ''}${esc(name(b))}${b.closed ? '' : ' (still hatching)'}</label>`; }).join('')}</div>
-                <div class="inc-legend">${lines.map((s) => `<span><i class="inc-k inc-s${s.slot}"></i>${esc(name(s.b))}</span>`).join('')}${average.batches ? avgKey(average) : '<span>No finished batch to average yet</span>'}</div>
-                ${plot(lines.map((s) => ({ name: name(s.b), slot: s.slot, values: perDay(s.b) })), average, W)}
+                <div class="inc-legend">${lines.map((s) => `<span><i class="inc-k inc-s${s.slot}"></i>${esc(s.b.serial)}</span>`).join('')}${average.batches ? avgKey(average) : '<span>No finished batch to average yet</span>'}</div>
+                ${plot(lines.map((s) => ({ name: s.b.serial, slot: s.slot, values: perDay(s.b) })), average, W)}
                 ${sel.some((s) => !s.b.daily_records) ? '<div class="inc-note">A batch finished before daily records were kept has no line.</div>' : ''}
-                <div class="inc-scroll"><table class="inc-table inc-side"><tr><th></th>${sel.map((s) => `<th><i class="inc-k inc-s${s.slot}"></i>${esc(name(s.b))}</th>`).join('')}<th>Average</th></tr>
+                <div class="inc-scroll"><table class="inc-table inc-side"><tr><th></th>${sel.map((s) => `<th><i class="inc-k inc-s${s.slot}"></i>${esc(s.b.serial)}</th>`).join('')}<th>Average</th></tr>
                     ${row('Eggs in batch', (b) => b.eggs_set, n(average.eggs_set))}
                     ${candleDays.map((d) => row(`Failed, day ${d} candling`, (b) => failedOn(b, d), n(average.candlings[d]))).join('')}
                     ${row('Failed, total', (b) => b.failed, n(average.failed))}

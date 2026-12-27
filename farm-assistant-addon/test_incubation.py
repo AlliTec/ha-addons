@@ -18,7 +18,7 @@ _n = [0]
 
 class FakeConn:
     async def execute(self, sql, *a):
-        if sql.lstrip().startswith(("CREATE", "ALTER")):
+        if sql.lstrip().startswith(("CREATE", "ALTER", "UPDATE", "LOCK")):
             return "OK"
         if sql.startswith("DELETE"):
             return "DELETE 1" if ROWS.pop(a[0], None) else "DELETE 0"
@@ -36,7 +36,8 @@ class FakeConn:
     async def fetchrow(self, sql, *a):
         if sql.startswith("INSERT"):
             _n[0] += 1
-            r = dict(id=_n[0], egg_type=a[0], eggs_set=a[1], set_at=a[2], incubator=a[3], notes=a[4], done=a[5], hatched=None, closed=False, hatches="{}", discards="{}", finished_at=None)
+            r = dict(id=_n[0], egg_type=a[0], eggs_set=a[1], set_at=a[2], incubator=a[3], notes=a[4], done=a[5], hatched=None, closed=False, hatches="{}", discards="{}", finished_at=None,
+                     breed_no=max([x["breed_no"] for x in ROWS.values() if x["egg_type"] == a[0]], default=0) + 1)
             ROWS[r["id"]] = r
             return r
         r = ROWS.get(a[0])
@@ -139,6 +140,14 @@ check("0 eggs and a bad date refused", edit(e, 0, 24).status_code == 422 and c.p
 check("refused edits changed nothing", [(b["eggs_set"], b["hatch_date"]) for b in c.get("/api/incubation").json()["batches"] if b["id"] == e["id"]] == [(10, day(-3))])
 check("a finished batch cannot be edited", edit(d4, 20, 25).status_code == 409)
 c.delete(f"/api/incubation/{e['id']}")
+
+g1, k, g2 = batch(1, egg_type="guinea fowl"), batch(1, egg_type="duck"), batch(1, egg_type="Guinea Fowl")
+check("serial numbers count per breed", (g1["serial"], k["serial"], g2["serial"]) == ("GF001", "DU001", "GF002"))
+c.delete(f"/api/incubation/{g1['id']}")
+check("deleting an earlier batch renumbers nothing", batch(1, egg_type="guinea fowl")["serial"] == "GF003" and [b["serial"] for b in c.get("/api/incubation").json()["batches"] if b["id"] == g2["id"]] == ["GF002"])
+for b in c.get("/api/incubation").json()["batches"]:
+    if b["egg_type"] != "chicken":
+        c.delete(f"/api/incubation/{b['id']}")
 
 d14, d15 = batch(35), batch(36)
 check("14 days after due: still open", not d14["closed"] and len(d14["hatch_days"]) == 15 and put(d14, f"hatch/{day(0)}", 1).status_code == 200)

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.19.0 - 2026-12-28
+
+### Feature
+- Incubator: every batch has a serial number, two letters for the breed and the batch number within that breed: GF001 (guinea fowl), CH001 (chicken), DU001 (duck). Existing batches are numbered in the order the eggs went in.
+
 ## 1.18.0 - 2026-12-28
 
 ### Feature
