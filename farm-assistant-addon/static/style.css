@@ -2148,3 +2148,26 @@ th {
 .inc-table { border-collapse: collapse; margin: 8px 0; font-size: 13px; }
 .inc-table th, .inc-table td { border: 1px solid var(--table-border); padding: 4px 8px; text-align: left; }
 .inc-guide { margin-top: 16px; }
+
+/* Incubator: daily hatch records and the finished-batch graph (2026-12-28) */
+.inc-hatch { margin: 10px 0; }
+.inc-days { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 8px 0; }
+.inc-days label, .inc-failed { font-size: 13px; }
+.inc-failed { display: inline-block; margin: 6px 0 0 24px; }
+.inc-count { width: 64px; padding: 6px; margin-left: 4px; border: 1px solid var(--input-border); background: var(--input-bg); color: var(--text-color); }
+.inc-head button:disabled { opacity: .45; cursor: not-allowed; }
+.inc-jobs .inc-done { opacity: 1; text-decoration: none; }
+.inc-jobs .inc-done .inc-job { opacity: .5; text-decoration: line-through; }
+.inc-card summary { cursor: pointer; }
+.inc-legend { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 13px; margin: 12px 0 4px; }
+.inc-legend i { display: inline-block; vertical-align: middle; margin-right: 6px; }
+.inc-k-bar { width: 12px; height: 12px; background: #257de0; }
+.inc-k-avg { width: 18px; height: 2px; background: #f47230; }
+.inc-chart { display: block; max-width: 100%; }
+.inc-chart text { font-size: 11px; fill: var(--text-color); }
+.inc-c-grid { stroke: var(--table-border); stroke-width: 1; }
+.inc-c-bar { fill: #257de0; }
+.inc-c-avg { fill: none; stroke: #f47230; stroke-width: 2; }
+.inc-c-dot { fill: #f47230; stroke: var(--input-bg); stroke-width: 2; }
+.inc-c-hit { fill: transparent; }
+.inc-c-hit:hover { fill: rgba(93, 64, 55, .08); }

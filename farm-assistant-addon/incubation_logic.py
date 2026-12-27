@@ -7,6 +7,9 @@ Guinea fowl and duck humidity figures come from keeper guides more than extensio
 """
 from datetime import date, datetime, timedelta
 
+FINISH_FROM = 4          # days after the due date before a batch can be finished (Dale, 2026-12-28)
+HATCH_DAYS = 14          # days after the due date that chicks can be recorded; the batch finishes by itself after that
+
 COMMON_TIPS = [
     "Set eggs no more than 7 days after laying, stored at about 13-16 C, pointy end down; let them reach room temperature before setting.",
     "Run the incubator empty for 24 h first and check its thermometer against a second one: a 1 C error ruins a hatch.",
@@ -40,8 +43,8 @@ TASK_TEXT = {
     "candle": "Candle the eggs: remove clear (infertile) eggs and any with a blood ring or no growth. Be quick, keep the eggs warm.",
     "candle_first": "First candling: look for blood vessels and a dark spot (the embryo). Remove clear eggs and any blood ring.",
     "lockdown": "LOCKDOWN: stop turning, lay the eggs on their sides, raise humidity to {rh}, open the vents, and do not open the incubator again until hatching is done.",
-    "hatch": "Hatch day expected. Do not open the incubator. Eggs may start to pip a day early.",
-    "finish": "Hatch window over. Wait until the chicks are dry, then record how many hatched and clean the incubator. Candle or open any eggs left to see why.",
+    "hatch": "Hatch day expected. Do not open the incubator. Eggs may start to pip a day early. Record the chicks each day; count any early ones on this day.",
+    "finish": "If no more eggs are hatching, press Batch finished and clean the incubator. Candle or open any eggs left to see why. The batch finishes by itself 14 days after the due date.",
 }
 
 
@@ -60,7 +63,7 @@ def build_schedule(egg_type, set_at):
         jobs.append((f"candle{day}", day, f"Candle eggs (day {day})", TASK_TEXT["candle_first" if i == 0 else "candle"]))
     jobs.append(("lockdown", sp["lockdown"], f"Lockdown (day {sp['lockdown']})", TASK_TEXT["lockdown"].format(rh=sp["lockdown_humidity"])))
     jobs.append(("hatch", sp["days"], f"{sp['label']} hatch day (day {sp['days']})", TASK_TEXT["hatch"]))
-    jobs.append(("finish", sp["days"] + 3, "Hatch finished: record results", TASK_TEXT["finish"]))
+    jobs.append(("finish", sp["days"] + FINISH_FROM, "Batch can be finished", TASK_TEXT["finish"]))
     jobs.sort(key=lambda j: j[1])
     return [{"key": k, "day": day, "date": (d0 + timedelta(days=day)).isoformat(), "title": t, "detail": txt} for k, day, t, txt in jobs]
 
@@ -72,6 +75,39 @@ def hatch_date(egg_type, set_at):
 
 def day_number(set_at, today=None):
     return (_as_date(today or date.today()) - _as_date(set_at)).days
+
+
+def is_closed(batch, today=None):
+    """Finished by the user, or 14 days past the due date."""
+    return bool(batch.get("closed")) or day_number(batch["set_at"], today) > SPECIES[batch["egg_type"].strip().lower()]["days"] + HATCH_DAYS
+
+
+def results(batch, today=None):
+    """What came of the eggs. batch: status() fields plus eggs_set, hatches {iso date: chicks}, discards {candling key: eggs}, hatched (total typed in before daily records existed), finished_at."""
+    today = _as_date(today or date.today())
+    due = date.fromisoformat(hatch_date(batch["egg_type"], batch["set_at"]))
+    hatches, discards = batch.get("hatches") or {}, batch.get("discards") or {}
+    closed = is_closed(batch, today)
+    old = bool(batch.get("closed")) and not batch.get("finished_at")          # finished before 2026-12-28: only a total was kept
+    end = due + timedelta(days=HATCH_DAYS)
+    last = min(end, today, _as_date(batch["finished_at"]) if batch.get("finished_at") else end)
+    days = [{"day": n, "date": (due + timedelta(days=n)).isoformat(), "hatched": hatches.get((due + timedelta(days=n)).isoformat())} for n in range((last - due).days + 1)]
+    total = batch.get("hatched") if old else sum(hatches.values())
+    eggs, failed = batch["eggs_set"], sum(discards.values())
+    return {"hatch_days": [] if old else days, "hatched": total, "daily_records": not old,
+            "candlings": [{"key": j["key"], "day": j["day"], "date": j["date"], "failed": discards.get(j["key"])} for j in build_schedule(batch["egg_type"], batch["set_at"]) if j["key"].startswith("candle")],
+            "failed": failed, "not_hatched": None if total is None or not eggs else eggs - failed - total, "hatch_rate": None if total is None or not eggs else round(100 * total / eggs),
+            "finish_from": (due + timedelta(days=FINISH_FROM)).isoformat(), "finish_by": end.isoformat(), "can_finish": not closed and today >= due + timedelta(days=FINISH_FROM)}
+
+
+def average(batches):
+    """Mean chicks per day after the due date over every finished batch with daily records: {"batches": n, "days": [15 numbers]}. A day without a record counts as 0."""
+    done = [b for b in batches if b["closed"] and b["daily_records"]]
+    sums = [0] * (HATCH_DAYS + 1)
+    for b in done:
+        for d in b["hatch_days"]:
+            sums[d["day"]] += d["hatched"] or 0
+    return {"batches": len(done), "days": [round(s / len(done), 2) for s in sums] if done else []}
 
 
 def status(batch, today=None):
@@ -96,11 +132,11 @@ def status(batch, today=None):
 if __name__ == "__main__":
     c = build_schedule("Chicken", datetime(2026, 12, 21, 18, 30))
     assert [(j["key"], j["date"]) for j in c] == [("set", "2026-12-21"), ("candle7", "2026-12-28"), ("candle14", "2027-01-04"), ("lockdown", "2027-01-08"),
-                                                  ("hatch", "2027-01-11"), ("finish", "2027-01-14")], c
+                                                  ("hatch", "2027-01-11"), ("finish", "2027-01-15")], c
     d = build_schedule("duck", date(2026, 12, 21))
-    assert [j["day"] for j in d] == [0, 7, 14, 25, 25, 28, 31]
+    assert [j["day"] for j in d] == [0, 7, 14, 25, 25, 28, 32]
     g = build_schedule("Guinea Fowl", date(2026, 12, 21))
-    assert hatch_date("guinea fowl", date(2026, 12, 21)) == "2027-01-18" and [j["day"] for j in g][-2:] == [28, 31]
+    assert hatch_date("guinea fowl", date(2026, 12, 21)) == "2027-01-18" and [j["day"] for j in g][-2:] == [28, 32]
     assert "65-75%" in c[3]["detail"] and "65-70%" in next(j["detail"] for j in g if j["key"] == "lockdown")
     try:
         build_schedule("emu", date.today()); raise SystemExit("FAIL unknown type accepted")
@@ -111,4 +147,15 @@ if __name__ == "__main__":
     assert s["day"] == 15 and s["stage"] == "incubating" and [j["key"] for j in s["due"]] == ["candle14"] and s["next"]["key"] == "lockdown", s
     assert status(b, today=date(2027, 1, 9))["stage"] == "lockdown" and status(b, today=date(2027, 1, 11))["stage"] == "hatching"
     assert status(dict(b, closed=True), today=date(2027, 1, 20))["due"] == [] and status(b, today=date(2026, 12, 20))["stage"] == "not started"
+    r = {"egg_type": "chicken", "set_at": date(2026, 12, 21), "eggs_set": 12, "hatches": {"2027-01-11": 4, "2027-01-13": 3}, "discards": {"candle7": 2, "candle14": 1}}      # due 11 Jan
+    x = results(r, today=date(2027, 1, 14))
+    assert [d["hatched"] for d in x["hatch_days"]] == [4, None, 3, None] and x["hatched"] == 7 and x["failed"] == 3 and x["not_hatched"] == 2 and x["hatch_rate"] == 58 and not x["can_finish"], x
+    assert results(r, today=date(2027, 1, 15))["can_finish"] and results(r, today=date(2027, 1, 10))["hatch_days"] == []
+    assert not is_closed(r, date(2027, 1, 25)) and is_closed(r, date(2027, 1, 26)) and len(results(r, today=date(2027, 3, 1))["hatch_days"]) == 15
+    old = dict(r, closed=True, hatched=9, hatches={})
+    assert results(old, today=date(2027, 3, 1))["hatched"] == 9
+    two = [dict(b, closed=True, **results(b, today=date(2027, 3, 1))) for b in (r, dict(r, hatches={"2027-01-11": 1}), old)]
+    a = average(two)
+    assert a["batches"] == 2 and a["days"][:4] == [2.5, 0, 1.5, 0] and len(a["days"]) == 15, a
+    assert average([]) == {"batches": 0, "days": []}
     print("ALL PASS")

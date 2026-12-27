@@ -1,6 +1,8 @@
 """API test for the incubator with an in-memory stand-in for Postgres (never touches the real database)."""
 import asyncio
+import contextlib
 import json
+import os
 import sys
 from datetime import datetime, date, timedelta
 
@@ -16,13 +18,16 @@ _n = [0]
 
 class FakeConn:
     async def execute(self, sql, *a):
-        if sql.lstrip().startswith("CREATE"):
-            return "CREATE TABLE"
+        if sql.lstrip().startswith(("CREATE", "ALTER")):
+            return "OK"
         if sql.startswith("DELETE"):
             return "DELETE 1" if ROWS.pop(a[0], None) else "DELETE 0"
 
     async def close(self):
         pass
+
+    def transaction(self):
+        return contextlib.nullcontext()
 
     async def fetch(self, sql, *a):
         rows = list(ROWS.values())
@@ -31,14 +36,12 @@ class FakeConn:
     async def fetchrow(self, sql, *a):
         if sql.startswith("INSERT"):
             _n[0] += 1
-            r = dict(id=_n[0], egg_type=a[0], eggs_set=a[1], set_at=a[2], incubator=a[3], notes=a[4], done=a[5], hatched=None, closed=False)
+            r = dict(id=_n[0], egg_type=a[0], eggs_set=a[1], set_at=a[2], incubator=a[3], notes=a[4], done=a[5], hatched=None, closed=False, hatches="{}", discards="{}", finished_at=None)
             ROWS[r["id"]] = r
             return r
         r = ROWS.get(a[0])
-        if r and sql.startswith("UPDATE") and "done=" in sql:
-            r["done"] = a[1]
-        elif r and sql.startswith("UPDATE"):
-            r["hatched"], r["closed"] = a[1], a[2]
+        if r and sql.startswith("UPDATE"):
+            r.update(zip(("done", "hatches", "discards", "hatched", "closed", "finished_at"), a[1:]))
         return r
 
 
@@ -46,9 +49,14 @@ async def fake_connect(*a, **k):
     return FakeConn()
 
 
-asyncpg.connect = fake_connect
+DB = os.environ.get("INCUBATION_TEST_DB") or "fake"          # a throwaway Postgres runs the real SQL; never point this at the farm's database
+if DB == "fake":
+    asyncpg.connect = fake_connect
 app = FastAPI()
-app.include_router(incubation.make_router("fake"))
+router = incubation.make_router(DB)
+app.include_router(router)
+asyncio.run(router.ensure_table())
+asyncio.run(router.ensure_table())          # every start runs it again
 c = TestClient(app)
 ok = True
 
@@ -71,12 +79,54 @@ b2 = c.put(f"/api/incubation/{b['id']}/task/candle7", json={"done": True}).json(
 check("ticking candle7 clears it", b2["due"] == [] and b2["next"]["key"] == "candle14")
 check("untick brings it back", [j["key"] for j in c.put(f"/api/incubation/{b['id']}/task/candle7", json={"done": False}).json()["due"]] == ["candle7"])
 check("unknown job 404", c.put(f"/api/incubation/{b['id']}/task/nonsense", json={"done": True}).status_code == 404)
-out = asyncio.run(incubation.open_due("fake", 14))
+out = asyncio.run(incubation.open_due(DB, 14))
 check("HAL summary lists the due job and upcoming ones", [d["key"] for d in out["incubation_due"]] == ["candle7"] and {"candle14", "lockdown", "hatch"} <= {d["key"] for d in out["incubation_upcoming"]})
-r = c.put(f"/api/incubation/{b['id']}/result", json={"hatched": 9, "closed": True}).json()
-check("record hatch closes the batch and silences it", r["closed"] and r["hatched"] == 9 and r["due"] == [])
-check("closed batch is not in HAL's list", asyncio.run(incubation.open_due("fake", 14)) == {"incubation_due": [], "incubation_upcoming": []})
-check("delete works, second delete 404", c.delete(f"/api/incubation/{b['id']}").status_code == 200 and c.delete(f"/api/incubation/{b['id']}").status_code == 404)
+
+# 2026-12-28: failed eggs per candling, chicks per day, finishing, history
+def put(b, path, count=None):
+    return c.put(f"/api/incubation/{b['id']}/{path}", json=None if count is None else {"count": count})
+
+
+def batch(days_ago, eggs=12, egg_type="chicken"):
+    return c.post("/api/incubation", json={"egg_type": egg_type, "eggs_set": eggs, "set_at": (today - timedelta(days=days_ago)).isoformat(timespec="minutes")}).json()
+
+
+def day(n):
+    return (today.date() + timedelta(days=n)).isoformat()
+
+
+x = put(b, "candling/candle7", 2).json()
+check("failed eggs are stored and tick the candling", x["failed"] == 2 and x["candlings"][0]["failed"] == 2 and x["due"] == [])
+check("lockdown is not a candling", put(b, "candling/lockdown", 1).status_code == 404)
+check("no chicks before the due date", put(b, f"hatch/{day(0)}", 1).status_code == 422)
+check("no finishing before the due date", put(b, "finish").status_code == 409)
+check("an open batch can be deleted, second delete 404", c.delete(f"/api/incubation/{b['id']}").status_code == 200 and c.delete(f"/api/incubation/{b['id']}").status_code == 404)
+
+d0 = batch(21)
+check("chicks can be recorded on the due date itself", put(d0, f"hatch/{day(0)}", 3).json()["hatched"] == 3)
+check("not for tomorrow", put(d0, f"hatch/{day(1)}", 1).status_code == 422)
+check("negative refused", put(d0, f"hatch/{day(0)}", -1).status_code == 422)
+check("a day can be corrected", put(d0, f"hatch/{day(0)}", 2).json()["hatched"] == 2)
+check("more chicks than eggs refused", put(d0, f"hatch/{day(0)}", 13).status_code == 422)
+
+d3, d4 = batch(24), batch(25)
+check("3 days after due: cannot finish", not d3["can_finish"] and put(d3, "finish").status_code == 409)
+put(d4, f"hatch/{day(-4)}", 5), put(d4, f"hatch/{day(-2)}", 3), put(d4, "candling/candle7", 1), put(d4, "candling/candle14", 2)
+check("the finish job is not a tick box", c.put(f"/api/incubation/{d4['id']}/task/finish", json={"done": True}).status_code == 409)
+f = put(d4, "finish")
+f = f.json() if f.status_code == 200 else {}
+check("4 days after due: finished, totals kept", f.get("closed") and f["hatched"] == 8 and f["failed"] == 3 and f["not_hatched"] == 1 and [d["hatched"] for d in f["hatch_days"]] == [5, None, 3, None, None])
+check("a finished batch cannot be changed or finished again", put(d4, f"hatch/{day(-4)}", 1).status_code == 409 and put(d4, "finish").status_code == 409)
+check("a finished batch cannot be deleted", c.delete(f"/api/incubation/{d4['id']}").status_code == 409)
+
+d14, d15 = batch(35), batch(36)
+check("14 days after due: still open", not d14["closed"] and len(d14["hatch_days"]) == 15 and put(d14, f"hatch/{day(0)}", 1).status_code == 200)
+check("15 days after due: finished by itself", d15["closed"] and len(d15["hatch_days"]) == 15 and put(d15, "finish").status_code == 409)
+out = asyncio.run(incubation.open_due(DB, 14))
+check("HAL hears about open batches only", {j["batch_id"] for j in out["incubation_due"] + out["incubation_upcoming"]} == {d0["id"], d3["id"], d14["id"]})
+all_ = c.get("/api/incubation").json()
+check("history lists every batch", {x["id"] for x in all_["batches"]} == {d0["id"], d3["id"], d4["id"], d14["id"], d15["id"]})
+check("average is over the finished batches", all_["average"]["batches"] == 2 and all_["average"]["days"][:3] == [2.5, 0, 1.5])
 print("ALL PASS" if ok else "SOME FAILED")
 if __name__ == "__main__":
     sys.exit(0 if ok else 1)

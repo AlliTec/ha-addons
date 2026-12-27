@@ -6,7 +6,7 @@ from typing import Optional
 
 import asyncpg
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 import incubation_logic as logic
 
@@ -23,6 +23,12 @@ CREATE TABLE IF NOT EXISTS incubation_batches (
     closed BOOLEAN NOT NULL DEFAULT FALSE,
     created_at TIMESTAMP NOT NULL DEFAULT NOW()
 )"""
+# 2026-12-28: chicks per day {"2026-12-28": 4}, failed eggs per candling {"candle7": 2}, when the user finished the batch
+ADD_COLUMNS = """
+ALTER TABLE incubation_batches
+    ADD COLUMN IF NOT EXISTS hatches JSONB NOT NULL DEFAULT '{}'::jsonb,
+    ADD COLUMN IF NOT EXISTS discards JSONB NOT NULL DEFAULT '{}'::jsonb,
+    ADD COLUMN IF NOT EXISTS finished_at TIMESTAMP"""
 
 
 class NewBatch(BaseModel):
@@ -37,17 +43,19 @@ class Done(BaseModel):
     done: bool = True
 
 
-class Result(BaseModel):
-    hatched: Optional[int] = None
-    closed: bool = True
+class Count(BaseModel):
+    count: int = Field(ge=0)
 
 
 def _batch(row, today=None):
     b = dict(row)
-    b["done"] = json.loads(b["done"]) if isinstance(b["done"], str) else (b["done"] or {})
+    for k in ("done", "hatches", "discards"):
+        b[k] = json.loads(b[k]) if isinstance(b[k], str) else (b[k] or {})
+    res = logic.results(b, today=today)
+    b["closed"] = logic.is_closed(b, today)
     st = logic.status(b, today=today)
     return {"id": b["id"], "egg_type": b["egg_type"], "eggs_set": b["eggs_set"], "set_at": b["set_at"].isoformat(timespec="minutes"),
-            "incubator": b["incubator"], "notes": b["notes"], "hatched": b["hatched"], "closed": b["closed"], **st}
+            "incubator": b["incubator"], "notes": b["notes"], "closed": b["closed"], **st, **res}
 
 
 async def open_due(database_url, days=14, today=None):
@@ -79,6 +87,7 @@ def make_router(database_url):
         c = await conn()
         try:
             await c.execute(CREATE)
+            await c.execute(ADD_COLUMNS)
         finally:
             await c.close()
 
@@ -95,7 +104,8 @@ def make_router(database_url):
             rows = await c.fetch("SELECT * FROM incubation_batches ORDER BY closed, set_at DESC")
         finally:
             await c.close()
-        return [_batch(x) for x in rows]
+        out = [_batch(x) for x in rows]
+        return {"batches": out, "average": logic.average(out)}
 
     @r.post("/api/incubation")
     async def add_batch(b: NewBatch):
@@ -114,45 +124,83 @@ def make_router(database_url):
             await c.close()
         return _batch(row)
 
-    @r.put("/api/incubation/{batch_id}/task/{key}")
-    async def tick(batch_id: int, key: str, d: Done):
+    async def change(batch_id, edit):
+        """Lock the row, let edit(batch) return the columns to store, save. Two phones saving at once cannot lose each other's numbers."""
         c = await conn()
         try:
-            row = await c.fetchrow("SELECT * FROM incubation_batches WHERE id=$1", batch_id)
-            if not row:
-                raise HTTPException(status_code=404, detail="batch not found")
-            done = json.loads(row["done"]) if isinstance(row["done"], str) else dict(row["done"] or {})
-            if key not in {j["key"] for j in logic.build_schedule(row["egg_type"], row["set_at"])}:
-                raise HTTPException(status_code=404, detail="no such job in this batch")
-            if d.done:
-                done[key] = datetime.now().isoformat(timespec="minutes")
-            else:
-                done.pop(key, None)
-            row = await c.fetchrow("UPDATE incubation_batches SET done=$2::jsonb WHERE id=$1 RETURNING *", batch_id, json.dumps(done))
+            async with c.transaction():
+                row = await c.fetchrow("SELECT * FROM incubation_batches WHERE id=$1 FOR UPDATE", batch_id)
+                if not row:
+                    raise HTTPException(status_code=404, detail="batch not found")
+                b = _batch(row)
+                if b["closed"]:
+                    raise HTTPException(status_code=409, detail="this batch is finished")
+                new = {k: json.loads(row[k]) if isinstance(row[k], str) else dict(row[k] or {}) for k in ("done", "hatches", "discards")}
+                new.update(hatched=row["hatched"], closed=row["closed"], finished_at=row["finished_at"])
+                edit(b, new)
+                if b["eggs_set"] and sum(new["hatches"].values()) + sum(new["discards"].values()) > b["eggs_set"]:
+                    raise HTTPException(status_code=422, detail=f"that makes more chicks and failed eggs than the {b['eggs_set']} eggs in this batch")
+                row = await c.fetchrow("UPDATE incubation_batches SET done=$2::jsonb, hatches=$3::jsonb, discards=$4::jsonb, hatched=$5, closed=$6, finished_at=$7 WHERE id=$1 RETURNING *",
+                                       batch_id, *(json.dumps(new[k]) for k in ("done", "hatches", "discards")), new["hatched"], new["closed"], new["finished_at"])
         finally:
             await c.close()
         return _batch(row)
 
-    @r.put("/api/incubation/{batch_id}/result")
-    async def result(batch_id: int, res: Result):
-        c = await conn()
-        try:
-            row = await c.fetchrow("UPDATE incubation_batches SET hatched=$2, closed=$3 WHERE id=$1 RETURNING *", batch_id, res.hatched, res.closed)
-        finally:
-            await c.close()
-        if not row:
-            raise HTTPException(status_code=404, detail="batch not found")
-        return _batch(row)
+    @r.put("/api/incubation/{batch_id}/task/{key}")
+    async def tick(batch_id: int, key: str, d: Done):
+        def edit(b, new):
+            if key not in {j["key"] for j in b["schedule"]}:
+                raise HTTPException(status_code=404, detail="no such job in this batch")
+            if key == "finish":
+                raise HTTPException(status_code=409, detail="use Batch finished")
+            if d.done:
+                new["done"][key] = datetime.now().isoformat(timespec="minutes")
+            else:
+                new["done"].pop(key, None)
+        return await change(batch_id, edit)
+
+    @r.put("/api/incubation/{batch_id}/candling/{key}")
+    async def candling(batch_id: int, key: str, n: Count):
+        """Failed eggs taken out at one candling; also ticks that candling."""
+        def edit(b, new):
+            c = next((c for c in b["candlings"] if c["key"] == key), None)
+            if not c:
+                raise HTTPException(status_code=404, detail="no such candling in this batch")
+            new["discards"][key] = n.count
+            new["done"].setdefault(key, datetime.now().isoformat(timespec="minutes"))
+        return await change(batch_id, edit)
+
+    @r.put("/api/incubation/{batch_id}/hatch/{day}")
+    async def hatch(batch_id: int, day: str, n: Count):
+        """Chicks hatched on one day (YYYY-MM-DD), from the due date to today."""
+        def edit(b, new):
+            if day not in {d["date"] for d in b["hatch_days"]}:
+                raise HTTPException(status_code=422, detail=f"chicks can be recorded from {b['hatch_date']} to {b['finish_by']}, not ahead of time")
+            new["hatches"][day] = n.count
+        return await change(batch_id, edit)
+
+    @r.put("/api/incubation/{batch_id}/finish")
+    async def finish(batch_id: int):
+        def edit(b, new):
+            if not b["can_finish"]:
+                raise HTTPException(status_code=409, detail=f"this batch can be finished from {b['finish_from']}")
+            now = datetime.now()
+            new.update(hatched=b["hatched"], closed=True, finished_at=now)
+            new["done"]["finish"] = now.isoformat(timespec="minutes")
+        return await change(batch_id, edit)
 
     @r.delete("/api/incubation/{batch_id}")
     async def delete(batch_id: int):
         c = await conn()
         try:
-            n = await c.execute("DELETE FROM incubation_batches WHERE id=$1", batch_id)
+            row = await c.fetchrow("SELECT * FROM incubation_batches WHERE id=$1", batch_id)
+            if not row:
+                raise HTTPException(status_code=404, detail="batch not found")
+            if _batch(row)["closed"]:
+                raise HTTPException(status_code=409, detail="finished batches are kept as history")
+            await c.execute("DELETE FROM incubation_batches WHERE id=$1", batch_id)
         finally:
             await c.close()
-        if n == "DELETE 0":
-            raise HTTPException(status_code=404, detail="batch not found")
         return {"deleted": batch_id}
 
     return r

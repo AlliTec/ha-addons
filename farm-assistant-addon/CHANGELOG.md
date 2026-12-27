@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.15.0 - 2026-12-28
+
+### Feature
+- Incubator: from the due date, record how many chicks hatched each day, for up to 14 days. **Batch finished** works from 4 days after the due date; the batch finishes by itself once 14 days have passed.
+- Incubator: record the failed eggs removed at each candling.
+- Finished batches are kept as history and can no longer be deleted: eggs in the batch, failed eggs per candling and in total, chicks per day and in total, eggs that did not hatch, and a graph of the batch against the average of all finished batches.
+- Table `incubation_batches` gains `hatches`, `discards` and `finished_at` (added automatically on start; existing batches are kept). `PUT /api/incubation/{id}/result` is replaced by `/hatch/{date}`, `/candling/{key}` and `/finish`; `GET /api/incubation` returns `{batches, average}`.
+
 ## 1.14.1 - 2026-12-24
 
 ### Change
