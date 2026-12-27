@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.20.0 - 2026-12-28
+
+### Feature
+- Incubator: a folded **Daily progress chart** at the bottom of every batch: the share of its eggs hatched by each day, against the average of all finished batches.
+
 ## 1.19.0 - 2026-12-28
 
 ### Feature
