@@ -54,6 +54,7 @@ def _batch(row, today=None):
     res = logic.results(b, today=today)
     b["closed"] = logic.is_closed(b, today)
     st = logic.status(b, today=today)
+    st["schedule"] = logic.with_daily_checks(st["schedule"], res["hatch_days"], b["done"], st["of_days"], today)
     return {"id": b["id"], "egg_type": b["egg_type"], "eggs_set": b["eggs_set"], "set_at": b["set_at"].isoformat(timespec="minutes"),
             "incubator": b["incubator"], "notes": b["notes"], "closed": b["closed"], **st, **res}
 
@@ -172,11 +173,13 @@ def make_router(database_url):
 
     @r.put("/api/incubation/{batch_id}/hatch/{day}")
     async def hatch(batch_id: int, day: str, n: Count):
-        """Chicks hatched on one day (YYYY-MM-DD), from the due date to today."""
+        """Chicks hatched on one day (YYYY-MM-DD), from the due date to today; also ticks that day."""
         def edit(b, new):
-            if day not in {d["date"] for d in b["hatch_days"]}:
+            d = next((d for d in b["hatch_days"] if d["date"] == day), None)
+            if not d:
                 raise HTTPException(status_code=422, detail=f"chicks can be recorded from {b['hatch_date']} to {b['finish_by']}, not ahead of time")
             new["hatches"][day] = n.count
+            new["done"].setdefault(logic.hatch_key(d["day"]), datetime.now().isoformat(timespec="minutes"))
         return await change(batch_id, edit)
 
     @r.put("/api/incubation/{batch_id}/finish")

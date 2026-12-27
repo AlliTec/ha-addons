@@ -4,6 +4,7 @@
     const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
     let guide = null;
     const folded = {};                  // {batch id or 'compare': open?} as the user left it, so saving a number does not fold or unfold anything
+    let saved = '';                     // the box saved last, so the page can say so next to its Save button
     let picked = null;                  // the batches being compared, one per colour; null until the page first loads
 
     const TOOLS = { incubator: { label: 'Incubator', icon: 'fa-egg', render: renderIncubator } };
@@ -73,7 +74,12 @@
         });
         box.querySelectorAll('[data-count]').forEach((el) => el.onchange = async () => {
             if (el.value === '') { el.value = el.defaultValue; return; }
-            try { await send('PUT', `incubation/${el.dataset.count}`, { count: +el.value }); renderIncubator(box); } catch (err) { alert('Not saved: ' + err.message); el.value = el.defaultValue; }
+            try { await send('PUT', `incubation/${el.dataset.count}`, { count: +el.value }); saved = el.dataset.count; renderIncubator(box); } catch (err) { alert('Not saved: ' + err.message); el.value = el.defaultValue; }
+        });
+        // Leaving a box saves it, and pressing Save leaves the box: the button only has to answer when there was nothing new.
+        box.querySelectorAll('[data-save]').forEach((el) => el.onclick = () => {
+            const boxes = [...box.querySelectorAll('[data-count]')].filter((c) => c.dataset.count.startsWith(el.dataset.save));
+            if (boxes.every((c) => c.value === c.defaultValue)) el.nextElementSibling.textContent = boxes.some((c) => c.value !== '') ? 'Saved' : 'Type a number first';
         });
         box.querySelectorAll('[data-del]').forEach((el) => el.onclick = async () => {
             if (!confirm('Delete this batch and its record?')) return;
@@ -87,23 +93,27 @@
 
     const fold = (key, open) => `data-fold="${key}" ${(key in folded ? folded[key] : open) ? 'open' : ''}`;
 
+    const saveButton = (url) => `<button type="button" class="action-btn inc-save" data-save="${url}">Save</button><span class="inc-saved" role="status">${saved && saved.startsWith(url) ? 'Saved' : ''}</span>`;
+
+    const numberRow = (url, label, value, max, job) => `<label class="inc-failed">${label} ${countBox(url, value, max, `${label}, day ${job.day}`)}</label>${saveButton(url)}`;
+
     function card(b) {
         const pct = Math.max(0, Math.min(100, Math.round(100 * b.day / b.of_days)));
         const candling = Object.fromEntries(b.candlings.map((c) => [c.key, c]));
+        const hatched = Object.fromEntries(b.hatch_days.map((d) => [d.date, d]));
         const finish = b.hatch_days.length ? `<button class="action-btn" data-finish="${b.id}" data-total="${b.hatched}" ${b.can_finish ? '' : 'disabled'}>Batch finished</button> ` : '';
         return `<details class="inc-card ${b.due.length ? 'inc-due' : ''}" ${fold(b.id, true)}><summary><strong>${typeLabel(b)}: ${b.eggs_set} eggs, day ${Math.max(0, b.day)} of ${b.of_days} (${esc(b.stage)})</strong></summary>
             <div class="inc-head"><span>${finish}<button class="action-btn delete-btn" data-del="${b.id}">Delete</button></span></div>
             <div class="inc-bar-bg"><div class="inc-bar-fg" style="width:${pct}%"></div></div>
             <div class="inc-note">Expected hatch: <strong>${dayText(b.hatch_date, { weekday: 'long', day: 'numeric', month: 'long' })}</strong>. Now: ${esc(b.temp)}, humidity ${esc(b.humidity_now)}, turning ${esc(b.turning)}.${b.incubator ? ' Incubator: ' + esc(b.incubator) + '.' : ''}</div>
             ${b.notes ? `<div class="inc-note">${esc(b.notes)}</div>` : ''}
-            ${b.hatch_days.length ? `<div class="inc-hatch"><strong>Chicks hatched each day</strong>
-                <div class="inc-days">${b.hatch_days.map((d) => `<label>${dayText(d.date)}${d.day ? '' : ' (due)'} ${countBox(`${b.id}/hatch/${d.date}`, d.hatched, b.eggs_set, 'Chicks hatched ' + d.date)}</label>`).join('')}</div>
-                <div class="inc-note"><strong>${b.hatched} hatched</strong>, ${b.failed} failed at candling, ${b.eggs_left == null ? '?' : b.eggs_left} eggs left.
-                ${b.can_finish ? '' : `Batch finished can be pressed from ${dayText(b.finish_from)}.`} The batch finishes by itself after ${dayText(b.finish_by)}.</div></div>` : ''}
+            ${b.hatch_days.length ? `<div class="inc-note"><strong>${b.hatched} hatched</strong>, ${b.failed} failed at candling, ${b.eggs_left == null ? '?' : b.eggs_left} eggs left.
+                ${b.can_finish ? '' : `Batch finished can be pressed from ${dayText(b.finish_from)}.`} The batch finishes by itself after ${dayText(b.finish_by)}.</div>` : ''}
             <ul class="inc-jobs">${b.schedule.map((s) => `<li class="${s.done ? 'inc-done' : s.overdue ? 'inc-overdue' : ''}"><label>
                 ${s.key === 'finish' ? '' : `<input type="checkbox" data-tick="${b.id}|${s.key}" ${s.done ? 'checked' : ''}>`}
                 <span class="inc-job"><strong>${dayText(s.date)}</strong> day ${s.day}: ${esc(s.title)}</span></label>
-                ${candling[s.key] ? `<label class="inc-failed">Failed eggs removed ${countBox(`${b.id}/candling/${s.key}`, candling[s.key].failed, b.eggs_set, 'Failed eggs, day ' + s.day)}</label>` : ''}
+                ${candling[s.key] ? numberRow(`${b.id}/candling/${s.key}`, 'Failed eggs removed', candling[s.key].failed, b.eggs_set, s) : ''}
+                ${s.key.startsWith('hatch') && hatched[s.date] ? numberRow(`${b.id}/hatch/${s.date}`, 'Hatchlings', hatched[s.date].hatched, b.eggs_set, s) : ''}
                 ${s.done ? '' : `<div class="inc-note">${esc(s.detail)}</div>`}</li>`).join('')}</ul></details>`;
     }
 

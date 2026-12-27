@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.17.0 - 2026-12-28
+
+### Change
+- Incubator: under hatch day the job list gets a row for each day, to tick off, with a **Hatchlings** box like the failed eggs at a candling. They replace the separate boxes at the top of the batch. HAL does not remind about these rows.
+- Incubator: a **Save** button for the hatchlings of each day and for the failed eggs at each candling, with "Saved" shown next to it. Enter or leaving the box still saves too.
+
 ## 1.16.0 - 2026-12-28
 
 ### Feature

@@ -110,6 +110,10 @@ check("a day can be corrected", put(d0, f"hatch/{day(0)}", 2).json()["hatched"] 
 check("more chicks than eggs refused", put(d0, f"hatch/{day(0)}", 13).status_code == 422)
 
 d3, d4 = batch(24), batch(25)
+check("a row for each day under hatch day, finish last", [j["key"] for j in d3["schedule"]][-5:] == ["hatch", "hatch1", "hatch2", "hatch3", "finish"])
+check("recording a day ticks its row", [j["key"] for j in put(d3, f"hatch/{day(-1)}", 0).json()["schedule"] if j["done"]] == ["set", "hatch2"])
+check("a day can be ticked without a number", any(j["key"] == "hatch1" and j["done"] for j in c.put(f"/api/incubation/{d3['id']}/task/hatch1", json={"done": True}).json()["schedule"]))
+check("a day that has not come cannot be ticked", c.put(f"/api/incubation/{d3['id']}/task/hatch4", json={"done": True}).status_code == 404)
 check("3 days after due: cannot finish", not d3["can_finish"] and put(d3, "finish").status_code == 409)
 put(d4, f"hatch/{day(-4)}", 5), put(d4, f"hatch/{day(-2)}", 3), put(d4, "candling/candle7", 1), put(d4, "candling/candle14", 2)
 check("the finish job is not a tick box", c.put(f"/api/incubation/{d4['id']}/task/finish", json={"done": True}).status_code == 409)
@@ -124,6 +128,7 @@ check("14 days after due: still open", not d14["closed"] and len(d14["hatch_days
 check("15 days after due: finished by itself", d15["closed"] and len(d15["hatch_days"]) == 15 and put(d15, "finish").status_code == 409)
 out = asyncio.run(incubation.open_due(DB, 14))
 check("HAL hears about open batches only", {j["batch_id"] for j in out["incubation_due"] + out["incubation_upcoming"]} == {d0["id"], d3["id"], d14["id"]})
+check("HAL is not told about the daily rows", not [j for j in out["incubation_due"] + out["incubation_upcoming"] if j["key"].startswith("hatch") and j["key"] != "hatch"])
 all_ = c.get("/api/incubation").json()
 check("history lists every batch", {x["id"] for x in all_["batches"]} == {d0["id"], d3["id"], d4["id"], d14["id"], d15["id"]})
 check("average is over the finished batches", all_["average"]["batches"] == 2 and all_["average"]["days"][:3] == [2.5, 0, 1.5] and all_["average"]["hatched"] == 4 and all_["average"]["candlings"]["7"] == 1)

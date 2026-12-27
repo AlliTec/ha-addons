@@ -100,6 +100,19 @@ def results(batch, today=None):
             "finish_from": (due + timedelta(days=FINISH_FROM)).isoformat(), "finish_by": end.isoformat(), "can_finish": not closed and today >= due + timedelta(days=FINISH_FROM)}
 
 
+def hatch_key(n):
+    """The tick-off key of the nth day after the due date; the due date itself is the "hatch" job."""
+    return f"hatch{n}" if n else "hatch"
+
+
+def with_daily_checks(schedule, hatch_days, done, first_day, today=None):
+    """The schedule with one row a day under hatch day, up to today, and the finish job last. The rows are not in "due": HAL does not remind about each one."""
+    today = _as_date(today or date.today()).isoformat()
+    rows = [{"key": hatch_key(d["day"]), "day": first_day + d["day"], "date": d["date"], "title": f"Check for hatchlings (day {first_day + d['day']})",
+             "detail": "Record how many hatched this day, 0 if none.", "done": hatch_key(d["day"]) in done, "overdue": hatch_key(d["day"]) not in done and d["date"] < today} for d in hatch_days if d["day"]]
+    return [j for j in schedule if j["key"] != "finish"] + rows + [j for j in schedule if j["key"] == "finish"]
+
+
 def average(batches):
     """Means over every finished batch with daily records: {"batches": n, "days": [15 numbers, chicks per day after the due date], "candlings": {day: failed eggs}, "eggs_set": ...}.
     A day without a record counts as 0; a number nobody recorded is left out of its own mean."""
@@ -157,6 +170,8 @@ if __name__ == "__main__":
     assert [d["hatched"] for d in x["hatch_days"]] == [4, None, 3, None] and x["hatched"] == 7 and x["failed"] == 3 and x["not_hatched"] == 5 and x["eggs_left"] == 2 and x["hatch_rate"] == 58 and not x["can_finish"], x
     assert results(r, today=date(2027, 1, 15))["can_finish"] and results(r, today=date(2027, 1, 10))["hatch_days"] == []
     assert not is_closed(r, date(2027, 1, 25)) and is_closed(r, date(2027, 1, 26)) and len(results(r, today=date(2027, 3, 1))["hatch_days"]) == 15
+    w = with_daily_checks(status(r, date(2027, 1, 13))["schedule"], results(r, date(2027, 1, 13))["hatch_days"], {"hatch1": "x"}, 21, date(2027, 1, 13))
+    assert [(j["key"], j["day"], j["done"], j["overdue"]) for j in w[-4:]] == [("hatch", 21, False, True), ("hatch1", 22, True, False), ("hatch2", 23, False, False), ("finish", 25, False, False)], w
     old = dict(r, closed=True, hatched=9, hatches={})
     assert results(old, today=date(2027, 3, 1))["hatched"] == 9
     two = [dict(b, closed=True, **results(b, today=date(2027, 3, 1))) for b in (r, dict(r, hatches={"2027-01-11": 1}), old)]
