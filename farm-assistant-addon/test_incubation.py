@@ -41,7 +41,7 @@ class FakeConn:
             return r
         r = ROWS.get(a[0])
         if r and sql.startswith("UPDATE"):
-            r.update(zip(("done", "hatches", "discards", "hatched", "closed", "finished_at"), a[1:]))
+            r.update(zip(("done", "hatches", "discards", "hatched", "closed", "finished_at", "eggs_set", "set_at"), a[1:]))
         return r
 
 
@@ -122,6 +122,23 @@ f = f.json() if f.status_code == 200 else {}
 check("4 days after due: finished, totals kept", f.get("closed") and f["hatched"] == 8 and f["failed"] == 3 and f["not_hatched"] == 4 and [d["hatched"] for d in f["hatch_days"]] == [5, None, 3, None, None])
 check("a finished batch cannot be changed or finished again", put(d4, f"hatch/{day(-4)}", 1).status_code == 409 and put(d4, "finish").status_code == 409)
 check("a finished batch cannot be deleted", c.delete(f"/api/incubation/{d4['id']}").status_code == 409)
+
+def edit(b, eggs, days_ago):
+    return c.put(f"/api/incubation/{b['id']}", json={"eggs_set": eggs, "set_at": (today - timedelta(days=days_ago)).isoformat(timespec="minutes")})
+
+
+e = batch(23)
+put(e, f"hatch/{day(-1)}", 4), put(e, "candling/candle7", 2)
+x = edit(e, 10, 24).json()
+check("egg count and start corrected, due date moves, numbers kept", x["eggs_set"] == 10 and x["hatch_date"] == day(-3) and x["hatched"] == 4 and x["failed"] == 2 and x["not_hatched"] == 6)
+check("the tick stays on its calendar day", [j["key"] for j in x["schedule"] if j["done"]] == ["set", "candle7", "hatch2"])
+check("fewer eggs than already counted refused", edit(e, 5, 24).status_code == 422)
+check("a start that leaves chicks before the due date refused", edit(e, 10, 21).status_code == 422)
+check("a start that would finish the batch refused", edit(e, 10, 40).status_code == 422)
+check("0 eggs and a bad date refused", edit(e, 0, 24).status_code == 422 and c.put(f"/api/incubation/{e['id']}", json={"eggs_set": 5, "set_at": "x"}).status_code == 422)
+check("refused edits changed nothing", [(b["eggs_set"], b["hatch_date"]) for b in c.get("/api/incubation").json()["batches"] if b["id"] == e["id"]] == [(10, day(-3))])
+check("a finished batch cannot be edited", edit(d4, 20, 25).status_code == 409)
+c.delete(f"/api/incubation/{e['id']}")
 
 d14, d15 = batch(35), batch(36)
 check("14 days after due: still open", not d14["closed"] and len(d14["hatch_days"]) == 15 and put(d14, f"hatch/{day(0)}", 1).status_code == 200)

@@ -105,6 +105,22 @@ def hatch_key(n):
     return f"hatch{n}" if n else "hatch"
 
 
+def move_start(batch, set_at, today=None):
+    """A corrected start moves the due date. Chicks stay on the calendar day they were recorded, and those days' ticks move with them. Returns (hatches, done); ValueError if a recorded chick
+    or the batch itself would fall outside the 14 days."""
+    old, new = (date.fromisoformat(hatch_date(batch["egg_type"], x)) for x in (batch["set_at"], set_at))
+    if is_closed({**batch, "set_at": set_at}, today):
+        raise ValueError(f"with that start the eggs were due on {new.isoformat()}, more than {HATCH_DAYS} days ago, so the batch would be finished")
+    window = {(new + timedelta(days=n)).isoformat(): n for n in range(HATCH_DAYS + 1)}
+    lost = sorted(d for d, n in batch["hatches"].items() if n and d not in window)
+    if lost:
+        raise ValueError(f"chicks are recorded on {', '.join(lost)}, outside the {HATCH_DAYS} days after the new due date {new.isoformat()}: correct those first")
+    days = {hatch_key(n): (old + timedelta(days=n)).isoformat() for n in range(HATCH_DAYS + 1)}
+    done = {k: v for k, v in batch["done"].items() if k not in days}
+    done.update({hatch_key(window[days[k]]): v for k, v in batch["done"].items() if days.get(k) in window})
+    return {d: n for d, n in batch["hatches"].items() if d in window}, done
+
+
 def with_daily_checks(schedule, hatch_days, done, first_day, today=None):
     """The schedule with one row a day under hatch day, up to today, and the finish job last. The rows are not in "due": HAL does not remind about each one."""
     today = _as_date(today or date.today()).isoformat()
@@ -172,6 +188,13 @@ if __name__ == "__main__":
     assert not is_closed(r, date(2027, 1, 25)) and is_closed(r, date(2027, 1, 26)) and len(results(r, today=date(2027, 3, 1))["hatch_days"]) == 15
     w = with_daily_checks(status(r, date(2027, 1, 13))["schedule"], results(r, date(2027, 1, 13))["hatch_days"], {"hatch1": "x"}, 21, date(2027, 1, 13))
     assert [(j["key"], j["day"], j["done"], j["overdue"]) for j in w[-4:]] == [("hatch", 21, False, True), ("hatch1", 22, True, False), ("hatch2", 23, False, False), ("finish", 25, False, False)], w
+    m = dict(r, done={"set": "a", "candle7": "b", "hatch": "c", "hatch2": "d"})
+    assert move_start(m, date(2026, 12, 20), date(2027, 1, 14)) == (r["hatches"], {"set": "a", "candle7": "b", "hatch1": "c", "hatch3": "d"})
+    for bad in (date(2026, 12, 22), date(2026, 12, 1)):          # chicks before the new due date; already over
+        try:
+            move_start(m, bad, date(2027, 1, 14)); raise SystemExit("FAIL bad start accepted")
+        except ValueError:
+            pass
     old = dict(r, closed=True, hatched=9, hatches={})
     assert results(old, today=date(2027, 3, 1))["hatched"] == 9
     two = [dict(b, closed=True, **results(b, today=date(2027, 3, 1))) for b in (r, dict(r, hatches={"2027-01-11": 1}), old)]

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.18.0 - 2026-12-28
+
+### Feature
+- Incubator: **Edit** button on a batch in the incubator to correct the number of eggs and when they went in. The due date and jobs move with the start; recorded chicks stay on the day they were recorded.
+
 ## 1.17.0 - 2026-12-28
 
 ### Change

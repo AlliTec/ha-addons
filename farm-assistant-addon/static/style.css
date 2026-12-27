@@ -2158,6 +2158,9 @@ th {
 .inc-jobs .inc-done .inc-job { opacity: .5; text-decoration: line-through; }
 .inc-card summary { cursor: pointer; }
 .inc-card .inc-head { margin-top: 10px; }
+.inc-card .inc-head span { display: flex; flex-wrap: wrap; gap: 8px; }
+.inc-card .inc-form { margin-top: 10px; }
+.inc-card .inc-form button { align-self: end; justify-self: start; margin: 0; }
 .inc-legend { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 13px; margin: 12px 0 4px; }
 .inc-legend i { display: inline-block; vertical-align: middle; margin-right: 6px; }
 .inc-k { width: 12px; height: 12px; margin-right: 6px; display: inline-block; vertical-align: middle; background: var(--series); }

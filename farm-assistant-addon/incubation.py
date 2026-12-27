@@ -43,6 +43,11 @@ class Done(BaseModel):
     done: bool = True
 
 
+class Edit(BaseModel):
+    eggs_set: int = Field(ge=1)
+    set_at: str
+
+
 class Count(BaseModel):
     count: int = Field(ge=0)
 
@@ -137,15 +142,28 @@ def make_router(database_url):
                 if b["closed"]:
                     raise HTTPException(status_code=409, detail="this batch is finished")
                 new = {k: json.loads(row[k]) if isinstance(row[k], str) else dict(row[k] or {}) for k in ("done", "hatches", "discards")}
-                new.update(hatched=row["hatched"], closed=row["closed"], finished_at=row["finished_at"])
+                new.update(hatched=row["hatched"], closed=row["closed"], finished_at=row["finished_at"], eggs_set=row["eggs_set"], set_at=row["set_at"])
                 edit(b, new)
-                if b["eggs_set"] and sum(new["hatches"].values()) + sum(new["discards"].values()) > b["eggs_set"]:
-                    raise HTTPException(status_code=422, detail=f"that makes more chicks and failed eggs than the {b['eggs_set']} eggs in this batch")
-                row = await c.fetchrow("UPDATE incubation_batches SET done=$2::jsonb, hatches=$3::jsonb, discards=$4::jsonb, hatched=$5, closed=$6, finished_at=$7 WHERE id=$1 RETURNING *",
-                                       batch_id, *(json.dumps(new[k]) for k in ("done", "hatches", "discards")), new["hatched"], new["closed"], new["finished_at"])
+                if new["eggs_set"] and sum(new["hatches"].values()) + sum(new["discards"].values()) > new["eggs_set"]:
+                    raise HTTPException(status_code=422, detail=f"that makes more chicks and failed eggs than the {new['eggs_set']} eggs in this batch")
+                row = await c.fetchrow("UPDATE incubation_batches SET done=$2::jsonb, hatches=$3::jsonb, discards=$4::jsonb, hatched=$5, closed=$6, finished_at=$7, eggs_set=$8, set_at=$9 WHERE id=$1 RETURNING *",
+                                       batch_id, *(json.dumps(new[k]) for k in ("done", "hatches", "discards")), new["hatched"], new["closed"], new["finished_at"], new["eggs_set"], new["set_at"])
         finally:
             await c.close()
         return _batch(row)
+
+    @r.put("/api/incubation/{batch_id}")
+    async def edit_batch(batch_id: int, e: Edit):
+        """Correct the number of eggs and when they went in."""
+        def edit(b, new):
+            try:
+                when = datetime.fromisoformat(e.set_at)
+                new["hatches"], new["done"] = logic.move_start({"egg_type": b["egg_type"], "set_at": new["set_at"], "hatches": new["hatches"], "done": new["done"]}, when)
+            except ValueError as err:
+                raise HTTPException(status_code=422, detail=str(err))
+            new.update(eggs_set=e.eggs_set, set_at=when)
+            new["done"]["set"] = when.isoformat(timespec="minutes")
+        return await change(batch_id, edit)
 
     @r.put("/api/incubation/{batch_id}/task/{key}")
     async def tick(batch_id: int, key: str, d: Done):

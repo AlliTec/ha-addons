@@ -81,6 +81,14 @@
             const boxes = [...box.querySelectorAll('[data-count]')].filter((c) => c.dataset.count.startsWith(el.dataset.save));
             if (boxes.every((c) => c.value === c.defaultValue)) el.nextElementSibling.textContent = boxes.some((c) => c.value !== '') ? 'Saved' : 'Type a number first';
         });
+        box.querySelectorAll('[data-edit-form]').forEach((f) => {
+            box.querySelector(`[data-edit="${f.dataset.editForm}"]`).onclick = () => { f.style.display = 'grid'; };
+            f.querySelector('[data-edit-cancel]').onclick = () => { f.reset(); f.style.display = 'none'; };
+            f.onsubmit = async (e) => {
+                e.preventDefault();
+                try { await send('PUT', 'incubation/' + f.dataset.editForm, { eggs_set: +f.elements.eggs.value, set_at: f.elements.when.value }); renderIncubator(box); } catch (err) { alert('Not saved: ' + err.message); }
+            };
+        });
         box.querySelectorAll('[data-del]').forEach((el) => el.onclick = async () => {
             if (!confirm('Delete this batch and its record?')) return;
             try { await send('DELETE', 'incubation/' + el.dataset.del); renderIncubator(box); } catch (err) { alert(err.message); }
@@ -103,7 +111,13 @@
         const hatched = Object.fromEntries(b.hatch_days.map((d) => [d.date, d]));
         const finish = b.hatch_days.length ? `<button class="action-btn" data-finish="${b.id}" data-total="${b.hatched}" ${b.can_finish ? '' : 'disabled'}>Batch finished</button> ` : '';
         return `<details class="inc-card ${b.due.length ? 'inc-due' : ''}" ${fold(b.id, true)}><summary><strong>${typeLabel(b)}: ${b.eggs_set} eggs, day ${Math.max(0, b.day)} of ${b.of_days} (${esc(b.stage)})</strong></summary>
-            <div class="inc-head"><span>${finish}<button class="action-btn delete-btn" data-del="${b.id}">Delete</button></span></div>
+            <div class="inc-head"><span>${finish}<button class="action-btn" data-edit="${b.id}">Edit</button> <button class="action-btn delete-btn" data-del="${b.id}">Delete</button></span></div>
+            <form class="inc-form" data-edit-form="${b.id}" style="display:none">
+                <label>Number of eggs <input name="eggs" type="number" min="1" value="${b.eggs_set}" required></label>
+                <label>Eggs put in at <input name="when" type="datetime-local" value="${b.set_at.slice(0, 16)}" required></label>
+                <button type="submit" class="action-btn add-btn">Save changes</button>
+                <button type="button" class="action-btn" data-edit-cancel>Cancel</button>
+            </form>
             <div class="inc-bar-bg"><div class="inc-bar-fg" style="width:${pct}%"></div></div>
             <div class="inc-note">Expected hatch: <strong>${dayText(b.hatch_date, { weekday: 'long', day: 'numeric', month: 'long' })}</strong>. Now: ${esc(b.temp)}, humidity ${esc(b.humidity_now)}, turning ${esc(b.turning)}.${b.incubator ? ' Incubator: ' + esc(b.incubator) + '.' : ''}</div>
             ${b.notes ? `<div class="inc-note">${esc(b.notes)}</div>` : ''}
