@@ -99,7 +99,11 @@ def results(batch, today=None):
     days = [{"day": n, "date": (due + timedelta(days=n)).isoformat(), "hatched": hatches.get((due + timedelta(days=n)).isoformat())} for n in range((last - due).days + 1)]
     total = batch.get("hatched") if old else sum(hatches.values())
     eggs, failed = batch["eggs_set"], sum(discards.values())
-    progress = [] if old or not eggs else [round(100 * sum(d["hatched"] or 0 for d in days[:n + 1]) / eggs, 1) for n in range(len(days))]          # % of the eggs hatched by the end of each day
+    failed_by = {c["day"]: discards.get(c["key"], 0) for c in build_schedule(batch["egg_type"], batch["set_at"]) if c["key"].startswith("candle")}
+    hatch_by = {SPECIES[batch["egg_type"].strip().lower()]["days"] + d["day"]: d["hatched"] or 0 for d in days}
+    span = [] if old or not eggs else range(day_number(batch["set_at"], last) + 1)          # day 0 (eggs in) to today, or to the day the batch finished
+    progress = {"good": [round(100 * (eggs - sum(n for d, n in failed_by.items() if d <= x)) / eggs, 1) for x in span],
+                "hatched": [round(100 * sum(n for d, n in hatch_by.items() if d <= x) / eggs, 1) for x in span]}
     return {"hatch_days": [] if old else days, "hatched": total, "daily_records": not old, "progress": progress,
             "candlings": [{"key": j["key"], "day": j["day"], "date": j["date"], "failed": discards.get(j["key"])} for j in build_schedule(batch["egg_type"], batch["set_at"]) if j["key"].startswith("candle")],
             "failed": failed, "not_hatched": None if total is None or not eggs else eggs - total, "eggs_left": None if total is None or not eggs else eggs - failed - total, "hatch_rate": None if total is None or not eggs else round(100 * total / eggs),
@@ -136,18 +140,32 @@ def with_daily_checks(schedule, hatch_days, done, first_day, today=None):
 
 
 def average(batches):
-    """Means over every finished batch with daily records: {"batches": n, "days": [15 numbers, chicks per day after the due date], "progress": [% of eggs hatched by each day], "candlings": {day: failed eggs}, "eggs_set": ...}.
+    """Means over every finished batch with daily records: {"batches": n, "days": [15 numbers, chicks per day after the due date], "candlings": {day: failed eggs}, "eggs_set": ...}.
     A day without a record counts as 0; a number nobody recorded is left out of its own mean."""
     done = [b for b in batches if b["closed"] and b["daily_records"]]
 
     def mean(values, places=1):
         v = [x for x in values if x is not None]
         return round(sum(v) / len(v), places) if v else None
-    out = {"batches": len(done), "days": [], "progress": [], "candlings": {}, **{k: mean(b[k] for b in done) for k in ("eggs_set", "failed", "hatched", "not_hatched", "hatch_rate")}}
+    out = {"batches": len(done), "days": [], "candlings": {}, **{k: mean(b[k] for b in done) for k in ("eggs_set", "failed", "hatched", "not_hatched", "hatch_rate")}}
     if done:
         out["days"] = [mean(((b["hatch_days"][n]["hatched"] or 0) if n < len(b["hatch_days"]) else 0 for b in done), 2) for n in range(HATCH_DAYS + 1)]
-        out["progress"] = [mean(b["progress"][min(n, len(b["progress"]) - 1)] for b in done if b["progress"]) for n in range(HATCH_DAYS + 1)] if any(b["progress"] for b in done) else []      # a finished batch stays at its last figure
         out["candlings"] = {d: mean(c["failed"] for b in done for c in b["candlings"] if c["day"] == d) for d in sorted({c["day"] for b in done for c in b["candlings"]})}
+    return out
+
+
+def progress_average(batches):
+    """{egg type: {"batches": n, "good": [%], "hatched": [%]}} from day 0, over every batch of that breed, in the incubator or finished: day numbers only line up within a breed.
+    A batch counts for the days it has reached; a finished one stays at its last figures."""
+    out = {}
+    for kind in {b["egg_type"] for b in batches}:
+        own = [b for b in batches if b["egg_type"] == kind and b["progress"]["good"]]
+        length = max((len(b["progress"]["good"]) for b in own), default=0)
+
+        def line(key):
+            rows = [[b["progress"][key][min(x, len(b["progress"][key]) - 1)] for b in own if x < len(b["progress"][key]) or b["closed"]] for x in range(length)]
+            return [round(sum(r) / len(r), 1) for r in rows]
+        out[kind] = {"batches": len(own), "good": line("good"), "hatched": line("hatched")}
     return out
 
 
@@ -209,9 +227,13 @@ if __name__ == "__main__":
     a = average(two)
     assert a["batches"] == 2 and a["days"][:4] == [2.5, 0, 1.5, 0] and len(a["days"]) == 15, a
     assert (a["eggs_set"], a["failed"], a["hatched"], a["not_hatched"], a["hatch_rate"], a["candlings"]) == (12, 3, 4, 8, 33, {7: 2, 14: 1}), a
-    assert x["progress"] == [33.3, 33.3, 58.3, 58.3] and two[2]["progress"] == [], x
-    assert a["progress"][:4] == [20.8, 20.8, 33.3, 33.3] and a["progress"][-1] == 33.3, a
-    short = dict(two[0], hatch_days=two[0]["hatch_days"][:5], progress=two[0]["progress"][:5])
-    assert average([short])["progress"][4:] == [58.3] * 11, "finished on day 4: stays at its last figure"
+    p = x["progress"]
+    assert len(p["good"]) == 25 and [p["good"][n] for n in (0, 6, 7, 14, 24)] == [100, 100, 83.3, 75, 75] and [p["hatched"][n] for n in (20, 21, 22, 23)] == [0, 33.3, 33.3, 58.3], p
+    young = dict(r, set_at=date(2027, 1, 4), hatches={}, discards={"candle7": 6}, closed=False)          # day 10 on 14 Jan
+    young.update(results(young, today=date(2027, 1, 14)))
+    pa = progress_average([dict(r, closed=False, **{k: x[k] for k in ("progress",)}), young])["chicken"]
+    assert pa["batches"] == 2 and len(pa["good"]) == 25 and [pa["good"][n] for n in (0, 7, 10, 11)] == [100, 66.7, 66.7, 83.3] and pa["hatched"][24] == 58.3, pa
+    assert results(young, today=date(2027, 1, 3))["progress"]["good"] == [], "not started"
+    assert two[2]["progress"]["good"] == []
     assert average([])["batches"] == 0 and average([])["days"] == [] and average([])["hatched"] is None
     print("ALL PASS")

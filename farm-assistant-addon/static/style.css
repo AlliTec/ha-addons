@@ -2180,6 +2180,7 @@ th {
 .inc-c-grid { stroke: var(--table-border); stroke-width: 1; }
 .inc-c-bar { fill: var(--series); }
 .inc-c-line { fill: none; stroke: var(--series); stroke-width: 2; }
+.inc-c-dash { stroke-dasharray: 6 4; opacity: .7; }
 .inc-c-line circle { fill: var(--series); stroke: var(--input-bg); }
 .inc-c-avg { fill: none; stroke: var(--text-color); stroke-width: 2; stroke-dasharray: 6 4; }
 .inc-c-hit { fill: transparent; }

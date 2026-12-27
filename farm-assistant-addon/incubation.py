@@ -118,7 +118,7 @@ def make_router(database_url):
         finally:
             await c.close()
         out = [_batch(x) for x in rows]
-        return {"batches": out, "average": logic.average(out)}
+        return {"batches": out, "average": logic.average(out), "progress_average": logic.progress_average(out)}
 
     @r.post("/api/incubation")
     async def add_batch(b: NewBatch):

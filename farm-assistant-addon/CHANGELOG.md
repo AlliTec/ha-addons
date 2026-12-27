@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.20.1 - 2026-12-28
+
+### Fix
+- Incubator: the daily progress chart now starts on the day the eggs went in, not on the due date. It shows the percent of eggs still good and hatched each day, against the average of all batches of that breed, including those still in the incubator.
+
 ## 1.20.0 - 2026-12-28
 
 ### Feature

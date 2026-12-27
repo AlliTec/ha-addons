@@ -157,7 +157,9 @@ check("HAL hears about open batches only", {j["batch_id"] for j in out["incubati
 check("HAL is not told about the daily rows", not [j for j in out["incubation_due"] + out["incubation_upcoming"] if j["key"].startswith("hatch") and j["key"] != "hatch"])
 all_ = c.get("/api/incubation").json()
 check("history lists every batch", {x["id"] for x in all_["batches"]} == {d0["id"], d3["id"], d4["id"], d14["id"], d15["id"]})
-check("average is over the finished batches", all_["average"]["batches"] == 2 and all_["average"]["days"][:3] == [2.5, 0, 1.5] and all_["average"]["hatched"] == 4 and all(abs(p - q) < 0.1 for p, q in zip(all_["average"]["progress"], [20.85, 20.85, 33.35])) and all_["average"]["candlings"]["7"] == 1)
+check("average is over the finished batches", all_["average"]["batches"] == 2 and all_["average"]["days"][:3] == [2.5, 0, 1.5] and all_["average"]["hatched"] == 4 and all_["average"]["candlings"]["7"] == 1)
+pa = all_["progress_average"]["chicken"]
+check("progress runs from day 0, over open and finished batches", pa["batches"] == 5 and pa["good"][0] == 100 and pa["hatched"][20] == 0 and pa["hatched"][21] > 0)
 print("ALL PASS" if ok else "SOME FAILED")
 if __name__ == "__main__":
     sys.exit(0 if ok else 1)
