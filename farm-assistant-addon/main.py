@@ -88,10 +88,10 @@ INGRESS_HOSTS = {"172.30.32.2", "127.0.0.1"}   # HA Supervisor ingress proxy (an
 @app.middleware("http")
 async def lan_guard(request: Request, call_next):
     """The add-on port is published on the LAN for HAL. The full app (edit, delete, restore) stays ingress-only;
-    the LAN gets ONLY the read-only /api/hal/* routes, and only with the bearer token."""
+    the LAN gets ONLY the read-only /api/hal/* routes and HAL's one write (a service visit, farm_service.py), and only with the bearer token."""
     if request.client and request.client.host in INGRESS_HOSTS:
         return await call_next(request)
-    if (request.url.path.startswith("/api/hal/") and request.method == "GET" and HAL_TOKEN
+    if (request.url.path.startswith("/api/hal/") and (request.method == "GET" or (request.method, request.url.path) == ("POST", "/api/hal/service-visit")) and HAL_TOKEN
             and request.headers.get("authorization") == f"Bearer {HAL_TOKEN}"):
         return await call_next(request)
     return JSONResponse(status_code=401, content={"detail": "unauthorised"})
@@ -116,6 +116,7 @@ async def startup_event():
 
 import incubation
 import farm_forecast
+import farm_service
 incubation_router = incubation.make_router(DATABASE_URL)
 app.include_router(incubation_router)
 
@@ -302,6 +303,16 @@ async def hal_summary(days: int = 14):
         raise HTTPException(status_code=500, detail=str(e))
     finally:
         await conn.close()
+
+@app.get("/api/hal/register")
+async def hal_register():
+    """Read-only for HAL: machinery with hours and service history, and the chemical register."""
+    return await farm_service.register(DATABASE_URL)
+
+@app.post("/api/hal/service-visit")
+async def hal_service_visit(visit: farm_service.Visit):
+    """HAL books one machine's service: its schedules and one calendar entry."""
+    return await farm_service.save_visit(DATABASE_URL, visit)
 
 @app.get("/api/hal/forecast")
 async def hal_forecast(days: int = 14):
@@ -1043,7 +1054,7 @@ async def get_vehicle_models(make: str = None):
     try:
         if make:
             models = await conn.fetch(
-                "SELECT DISTINCT model FROM vehicle_data WHERE make = $1 ORDER BY model",
+                "SELECT DISTINCT model FROM vehicle_data WHERE make = $1 AND model <> 'Unknown Model' ORDER BY model",
                 make
             )
         else:
@@ -1345,8 +1356,8 @@ async def add_vehicle_make(make: str = None, category: str = "Vehicle"):
     try:
         # Check if make already exists
         existing = await conn.fetchval(
-            "SELECT COUNT(*) FROM vehicle_data WHERE make = $1",
-            make
+            "SELECT COUNT(*) FROM vehicle_data WHERE make = $1 AND category = $2",
+            make, category
         )
         
         if existing > 0:

@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.21.0 - 2026-12-28
+
+### Feature
+- HAL plans the machinery services: he can read the machinery register (hours, service history) and the Chemical Register, and book a service visit with its parts list in the calendar and the maintenance schedule. His entries start with [HAL]. He cannot change anything a person entered.
+
+### Fix
+- Assets: "+ Add New Make" and "+ Add New Model" gave an error; asset photo upload and opening an event had the same fault. The page used the wrong address inside Home Assistant.
+- Assets: "+ Add New Make" is now there for Machinery, Equipment, Buildings and Tools too, and a make can be used in more than one category.
+
 ## 1.20.1 - 2026-12-28
 
 ### Fix

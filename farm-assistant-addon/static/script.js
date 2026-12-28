@@ -1602,7 +1602,7 @@ async function deleteMaintenanceSchedule(scheduleId) {
             console.log('loadEventForEdit called with eventId:', eventId);
             
             // Fetch event data
-            const response = await fetch(`/api/events/${eventId}`);
+            const response = await fetch(`api/events/${eventId}`);
             if (!response.ok) {
                 throw new Error(`Failed to fetch event: ${response.status}`);
             }
@@ -2175,109 +2175,25 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
     
     async function populateMachineryMakes() {
-        try {
-            const response = await fetch('api/vehicle/makes?category=Machinery');
-            if (!response.ok) throw new Error('Failed to fetch machinery makes');
-            
-            const makes = await response.json();
-            
-            // Populate add form
-            const addMakeSelect = document.getElementById('add-asset-make');
-            addMakeSelect.innerHTML = '<option value="">Select Make</option>';
-            makes.forEach(make => {
-                addMakeSelect.innerHTML += `<option value="${make}">${make}</option>`;
-            });
-            
-            // Populate edit form
-            const editMakeSelect = document.getElementById('edit-asset-make');
-            editMakeSelect.innerHTML = '<option value="">Select Make</option>';
-            makes.forEach(make => {
-                editMakeSelect.innerHTML += `<option value="${make}">${make}</option>`;
-            });
-        } catch (error) {
-            console.error('Error populating machinery makes:', error);
-        }
+        await populateVehicleMakes('Machinery');
     }
 
     async function populateEquipmentMakes() {
-        try {
-            const response = await fetch('api/vehicle/makes?category=Equipment');
-            if (!response.ok) throw new Error('Failed to fetch equipment makes');
-            
-            const makes = await response.json();
-            
-            // Populate add form
-            const addMakeSelect = document.getElementById('add-asset-make');
-            addMakeSelect.innerHTML = '<option value="">Select Make</option>';
-            makes.forEach(make => {
-                addMakeSelect.innerHTML += `<option value="${make}">${make}</option>`;
-            });
-            
-            // Populate edit form
-            const editMakeSelect = document.getElementById('edit-asset-make');
-            editMakeSelect.innerHTML = '<option value="">Select Make</option>';
-            makes.forEach(make => {
-                editMakeSelect.innerHTML += `<option value="${make}">${make}</option>`;
-            });
-        } catch (error) {
-            console.error('Error populating equipment makes:', error);
-        }
+        await populateVehicleMakes('Equipment');
     }
 
     async function populateBuildingMakes() {
-        try {
-            const response = await fetch('api/vehicle/makes?category=Building');
-            if (!response.ok) throw new Error('Failed to fetch building makes');
-            
-            const makes = await response.json();
-            
-            // Populate add form
-            const addMakeSelect = document.getElementById('add-asset-make');
-            addMakeSelect.innerHTML = '<option value="">Select Make</option>';
-            makes.forEach(make => {
-                addMakeSelect.innerHTML += `<option value="${make}">${make}</option>`;
-            });
-            
-            // Populate edit form
-            const editMakeSelect = document.getElementById('edit-asset-make');
-            editMakeSelect.innerHTML = '<option value="">Select Make</option>';
-            makes.forEach(make => {
-                editMakeSelect.innerHTML += `<option value="${make}">${make}</option>`;
-            });
-        } catch (error) {
-            console.error('Error populating building makes:', error);
-        }
+        await populateVehicleMakes('Building');
     }
 
     async function populateToolMakes() {
-        try {
-            const response = await fetch('api/vehicle/makes?category=Tool');
-            if (!response.ok) throw new Error('Failed to fetch tool makes');
-            
-            const makes = await response.json();
-            
-            // Populate add form
-            const addMakeSelect = document.getElementById('add-asset-make');
-            addMakeSelect.innerHTML = '<option value="">Select Make</option>';
-            makes.forEach(make => {
-                addMakeSelect.innerHTML += `<option value="${make}">${make}</option>`;
-            });
-            
-            // Populate edit form
-            const editMakeSelect = document.getElementById('edit-asset-make');
-            editMakeSelect.innerHTML = '<option value="">Select Make</option>';
-            makes.forEach(make => {
-                editMakeSelect.innerHTML += `<option value="${make}">${make}</option>`;
-            });
-        } catch (error) {
-            console.error('Error populating tool makes:', error);
-        }
+        await populateVehicleMakes('Tool');
     }
 
     // Vehicle selection functions
-async function populateVehicleMakes() {
+async function populateVehicleMakes(category = 'Vehicle') {
     try {
-        const response = await fetch('api/vehicle/makes?category=Vehicle');
+        const response = await fetch(`api/vehicle/makes?category=${encodeURIComponent(category)}`);
         if (!response.ok) throw new Error('Failed to fetch vehicle makes');
         
         const makes = await response.json();
@@ -2361,9 +2277,12 @@ async function populateVehicleModels(make) {
 }
 
 async function saveNewMake(make, formType) {
+    const input = document.getElementById(`${formType}-asset-make-new`);
+    if (input.dataset.saving) return;      // Enter saves, then hiding the box fires blur: one save only
+    input.dataset.saving = '1';
     try {
         const category = document.getElementById(`${formType}-asset-category`).value || 'Vehicle';
-        const response = await fetch(`/api/vehicle/make?make=${encodeURIComponent(make)}&category=${encodeURIComponent(category)}`, {
+        const response = await fetch(`api/vehicle/make?make=${encodeURIComponent(make)}&category=${encodeURIComponent(category)}`, {
             method: 'POST'
         });
         
@@ -2371,14 +2290,15 @@ async function saveNewMake(make, formType) {
         
         if (result.success) {
             // Refresh the make dropdown
-            await populateVehicleMakes();
+            await populateVehicleMakes(category);
             
             // Select the newly added make
             const makeSelect = document.getElementById(`${formType}-asset-make`);
             makeSelect.value = make;
             
             // Hide the new make input
-            document.getElementById(`${formType}-asset-make-new`).style.display = 'none';
+            input.value = '';
+            input.style.display = 'none';
             
             // Show model dropdown and populate models for new make
             const modelSelect = document.getElementById(`${formType}-asset-model`);
@@ -2392,13 +2312,18 @@ async function saveNewMake(make, formType) {
     } catch (error) {
         console.error('Error saving new make:', error);
         alert('Error adding new make. Please try again.');
+    } finally {
+        delete input.dataset.saving;
     }
 }
 
 async function saveNewModel(make, model, formType) {
+    const input = document.getElementById(`${formType}-asset-model-new`);
+    if (input.dataset.saving) return;      // Enter saves, then hiding the box fires blur: one save only
+    input.dataset.saving = '1';
     try {
         const category = document.getElementById(`${formType}-asset-category`).value || 'Vehicle';
-        const response = await fetch(`/api/vehicle/model?make=${encodeURIComponent(make)}&model=${encodeURIComponent(model)}&category=${encodeURIComponent(category)}`, {
+        const response = await fetch(`api/vehicle/model?make=${encodeURIComponent(make)}&model=${encodeURIComponent(model)}&category=${encodeURIComponent(category)}`, {
             method: 'POST'
         });
         
@@ -2411,9 +2336,11 @@ async function saveNewModel(make, model, formType) {
             // Select the newly added model
             const modelSelect = document.getElementById(`${formType}-asset-model`);
             modelSelect.value = model;
+            await populateVehicleYears(make, model);
             
             // Hide the new model input
-            document.getElementById(`${formType}-asset-model-new`).style.display = 'none';
+            input.value = '';
+            input.style.display = 'none';
             
             alert(`Model '${model}' added successfully for make '${make}'!`);
         } else {
@@ -2422,6 +2349,8 @@ async function saveNewModel(make, model, formType) {
     } catch (error) {
         console.error('Error saving new model:', error);
         alert('Error adding new model. Please try again.');
+    } finally {
+        delete input.dataset.saving;
     }
 }
 
@@ -4275,7 +4204,7 @@ function setupVehicleSelectionHandlers() {
         const formData = new FormData();
         formData.append('file', file);
         
-        const response = await fetch(`/api/asset/${assetId}/photo`, {
+        const response = await fetch(`api/asset/${assetId}/photo`, {
             method: 'POST',
             body: formData
         });
