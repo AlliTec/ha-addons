@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.21.1 - 2026-12-29
+
+### Fix
+- Maintenance schedules with an interval in days, weeks, months or years can be saved. The form offered them but the database refused.
+- An interval in months is no longer compared with an hour or km reading.
+- HAL can read an asset's notes, and his own planned jobs that no longer apply are removed when he corrects a visit.
+
 ## 1.21.0 - 2026-12-28
 
 ### Feature

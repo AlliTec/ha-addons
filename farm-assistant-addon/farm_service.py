@@ -12,6 +12,25 @@ import farm_forecast
 
 MARK = "[HAL]"
 
+# 2026-12-29: the form offers days, weeks, months and years, but the database's own rule refused at least months (HAL's Golf, printer and AMS visits failed on it)
+INTERVALS = """
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'maintenance_schedules'::regclass AND conname = 'maintenance_schedules_interval_type_check'
+                 AND pg_get_constraintdef(oid) LIKE '%weeks%' AND pg_get_constraintdef(oid) LIKE '%months%' AND pg_get_constraintdef(oid) LIKE '%years%') THEN
+    ALTER TABLE maintenance_schedules DROP CONSTRAINT IF EXISTS maintenance_schedules_interval_type_check;
+    ALTER TABLE maintenance_schedules ADD CONSTRAINT maintenance_schedules_interval_type_check
+      CHECK (interval_type IN ('hours', 'km', 'days', 'weeks', 'months', 'years')) NOT VALID;
+  END IF;
+END $$"""
+
+
+async def ensure_intervals(db):
+    conn = await asyncpg.connect(db)
+    try:
+        await conn.execute(INTERVALS)
+    finally:
+        await conn.close()
+
 
 class Service(BaseModel):
     task: str = Field(min_length=3, max_length=200)
@@ -34,7 +53,7 @@ async def register(db):
     conn = await asyncpg.connect(db)
     try:
         async with conn.transaction(readonly=True):
-            assets = await conn.fetch("SELECT id, name, make, model, year, category, status, body_feature, badge FROM asset_inventory ORDER BY id LIMIT 500")      # no serial, registration or insurance details
+            assets = await conn.fetch("SELECT id, name, make, model, year, category, status, body_feature, badge, notes FROM asset_inventory ORDER BY id LIMIT 500")      # no serial, registration or insurance details
             usage = await conn.fetch("""SELECT asset_id, timestamp, usage_type, usage_value FROM asset_usage_log
                 WHERE usage_value IS NOT NULL ORDER BY asset_id, timestamp""")
             maint = await conn.fetch("""SELECT id, asset_id, task_description AS task, due_date, completed_date, status, meter_reading, interval_type, interval_value,
@@ -79,6 +98,8 @@ async def save_visit(db, v):
                         last_maintenance_usage, notes) VALUES ($1, $2, $3, 'scheduled', FALSE, $4, $5, $6, $7) RETURNING id""",
                                               v.asset_id, s.task, s.due_date, s.interval_type, s.interval_value, s.last_maintenance_usage, notes)
                 ids.append(sid)
+            await conn.execute("""DELETE FROM maintenance_schedules WHERE asset_id = $1 AND notes LIKE '[HAL]%' AND completed_date IS NULL
+                AND status IS DISTINCT FROM 'completed' AND NOT (id = ANY($2::int[]))""", v.asset_id, ids)      # HAL's own open jobs that are no longer in his plan
             text = f"{MARK} {v.description}"
             eid = await conn.fetchval("""SELECT id FROM calendar_entries WHERE related_id = $1 AND category = 'asset' AND date_completed IS NULL
                 AND entry_date >= CURRENT_DATE AND description LIKE '[HAL]%' ORDER BY entry_date LIMIT 1""", v.asset_id)

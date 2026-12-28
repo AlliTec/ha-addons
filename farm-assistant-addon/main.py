@@ -113,6 +113,10 @@ async def startup_event():
         await incubation_router.ensure_table()
     except Exception as e:      # the rest of the app must still start
         logging.error(f"incubation table not ready: {e}")
+    try:
+        await farm_service.ensure_intervals(DATABASE_URL)
+    except Exception as e:
+        logging.error(f"service intervals not ready: {e}")
 
 import incubation
 import farm_forecast
@@ -325,7 +329,7 @@ async def hal_forecast(days: int = 14):
             sched = await conn.fetch("""
                 SELECT ms.id, ai.id AS asset_id, ai.name AS asset, ms.task_description AS task, ms.interval_type, ms.interval_value, ms.last_maintenance_usage
                 FROM maintenance_schedules ms JOIN asset_inventory ai ON ai.id = ms.asset_id
-                WHERE ms.interval_type IS NOT NULL AND ms.interval_value IS NOT NULL
+                WHERE ms.interval_type IN ('hours', 'km') AND ms.interval_value IS NOT NULL
                   AND ms.status IS DISTINCT FROM 'completed' AND ms.completed_date IS NULL LIMIT 100""")
             ids = list({r["asset_id"] for r in sched})
             usage = await conn.fetch("""
@@ -1670,7 +1674,7 @@ async def check_and_schedule_maintenance():
             SELECT ms.*, ai.name as asset_name, ai.make, ai.model
             FROM maintenance_schedules ms
             JOIN asset_inventory ai ON ms.asset_id = ai.id
-            WHERE ms.interval_type IS NOT NULL 
+            WHERE ms.interval_type IN ('hours', 'km')      -- months can not be compared with a meter reading
             AND ms.interval_value IS NOT NULL
             AND ms.status != 'completed'
         """)
