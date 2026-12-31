@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Versions are listed newest first.
 
+## Version 1.1.78 (2026-12-31)
+
+### Fix
+- The radar map did not show all its frames on wide or zoomed-out screens. RainViewer allows
+  500 tiles a minute per internet address, a wide screen asked for more than that, and refused
+  tiles were never asked for again: the page listened for an event that does not exist.
+- The map now uses 512 px tiles (the same picture for a quarter of the requests), loads one frame
+  after the other, and asks again for refused tiles.
+- A frame is only shown once all of it is there, and a failed refresh no longer empties the map.
+
 ## Version 1.1.77 (2026-12-09)
 
 ### Fix

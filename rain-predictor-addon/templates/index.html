@@ -857,7 +857,7 @@
 
         function radarTileUrl(frame, colorScheme) {
             const framePath = frame.path || `/v2/radar/${frame.time}`;
-            return `${radarHost}${framePath}/256/{z}/{x}/{y}/${colorScheme}/1_1.png`;
+            return `${radarHost}${framePath}/512/{z}/{x}/{y}/${colorScheme}/1_1.png`;
         }
 
         // RainViewer's free tiles (Universal Blue only, 2026) paint sub-rain echo as wide translucent beige patches;
@@ -865,26 +865,35 @@
         const RainOnlyLayer = L.TileLayer.extend({
             createTile: function(coords, done) {
                 const tile = document.createElement('canvas');
-                tile.width = tile.height = 256;
+                tile.width = tile.height = 512;
                 const img = new Image();
                 img.crossOrigin = 'anonymous';
                 img.onload = function() {
                     const g = tile.getContext('2d');
-                    g.drawImage(img, 0, 0, 256, 256);
-                    const d = g.getImageData(0, 0, 256, 256);
+                    g.drawImage(img, 0, 0, 512, 512);
+                    const d = g.getImageData(0, 0, 512, 512);
                     for (let i = 3; i < d.data.length; i += 4) if (d.data[i] < 255) d.data[i] = 0;
                     g.putImageData(d, 0, 0);
                     done(null, tile);
                 };
-                img.onerror = function(e) { done(e, tile); };
-                img.src = this.getTileUrl(coords);
+                // RainViewer allows 500 tiles a minute for the whole farm's address: a refused tile is asked for again, slower each time
+                const layer = this, url = this.getTileUrl(coords);
+                let tries = 0;
+                img.onerror = function(e) {
+                    if (++tries > 8) return done(e, tile);
+                    setTimeout(function() { if (layer._map) img.src = url; }, (tries * 4 + Math.random() * 4) * 1000);
+                };
+                img.src = url;
                 return tile;
             }
         });
 
         function createRadarLayer(frame, colorScheme, opacity) {
-            return new RainOnlyLayer(radarTileUrl(frame, colorScheme), {
-                tileSize: 256,
+            // One 512 px tile holds four 256 px ones of the next zoom level: the same picture for a quarter of the requests
+            const layer = new RainOnlyLayer(radarTileUrl(frame, colorScheme), {
+                tileSize: 512,
+                zoomOffset: -1,
+                minNativeZoom: 1,
                 opacity: opacity,
                 transparent: true,
                 fadeAnimation: false,
@@ -892,6 +901,8 @@
                 maxNativeZoom: RADAR_MAX_NATIVE_ZOOM,
                 maxZoom: 20
             });
+            layer.on('load', function() { layer.ready = true; });
+            return layer;
         }
 
         function createBaseLayerForStyle(style) {
@@ -961,31 +972,20 @@
                 });
                 radarLayers = [];
 
-                // Staggered loading of radar tiles to avoid 429 errors
-                for (let i = 0; i < radarData.length; i++) {
-                    const frame = radarData[i];
-                    const radarLayer = createRadarLayer(frame, currentColorScheme, i === 0 ? 0.6 : 0);
-
-                    // Add listener to handle 429s by retrying with backoff
-                    radarLayer.on('tileloaderror', function(event) {
-                        console.warn('Tile load error (possibly 429), retrying in 1-2s...');
-                        setTimeout(() => {
-                            if (this._map) { // check if layer still on map
-                                this.redraw();
-                            }
-                        }, 1000 + Math.random() * 1000);
-                    });
-
-                    radarLayer.addTo(map);
-                    radarLayers.push(radarLayer);
-
-                    // Stagger the loading of each frame
-                    await new Promise(resolve => setTimeout(resolve, 200));
-                }
-
                 animationPosition = 0;
                 updateTimeDisplay();
                 startAnimation();
+
+                // One frame after the other, so they do not all ask for their tiles at once
+                for (let i = 0; i < radarData.length; i++) {
+                    const radarLayer = createRadarLayer(radarData[i], currentColorScheme, i === 0 ? 0.6 : 0);
+                    radarLayer.addTo(map);
+                    radarLayers.push(radarLayer);
+                    await new Promise(resolve => {
+                        radarLayer.once('load', resolve);
+                        setTimeout(resolve, 1500);
+                    });
+                }
 
                 // Initialize tracker positions for each frame
                 initializeTrackerPositions();
@@ -1027,11 +1027,17 @@
             
             animationTimer = setInterval(function() {
                 if (animating && radarLayers.length > 0) {
+                    // Next frame whose tiles are all there; the others join as soon as they are
+                    let next = animationPosition;
+                    do {
+                        next = (next + 1) % radarLayers.length;
+                    } while (next !== animationPosition && !radarLayers[next].ready);
+
                     // Hide current frame
                     radarLayers[animationPosition].setOpacity(0);
                     
                     // Move to next frame
-                    animationPosition = (animationPosition + 1) % radarLayers.length;
+                    animationPosition = next;
                     
                     // Show next frame
                     radarLayers[animationPosition].setOpacity(0.6);
@@ -2123,15 +2129,7 @@
                 });
             }
             
-            setInterval(function() {
-                radarLayers.forEach(function(layer) {
-                    if (map.hasLayer(layer)) {
-                        map.removeLayer(layer);
-                    }
-                });
-                radarLayers = [];
-                loadRadarData();
-            }, 600000);
+            setInterval(loadRadarData, 600000);      // it takes the old frames off once the new list is there
         });
     </script>
 </body>
